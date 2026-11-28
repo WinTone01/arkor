@@ -1655,6 +1655,11 @@ impl Library {
                 super::cover_art::forget(p);
             }
             self.covers.insert(id.to_string(), path);
+            // The app-menu shortcut gets the new picture as its icon.
+            if !cfg!(test) {
+                let gid = g.game_id();
+                std::thread::spawn(move || arkor_launch::shortcuts::refresh_entry(&gid));
+            }
         }
     }
 

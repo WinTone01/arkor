@@ -1107,6 +1107,10 @@ fn open_main(open: Option<String>, cx: &mut App) -> Option<MainWindow> {
                 lib.watch_nxm(cx);
                 lib.emu_watch(cx);
                 lib.info_fill_all(cx);
+                if !cfg!(test) {
+                    // Shortcuts made before their game had a cover get its icon now.
+                    std::thread::spawn(arkor_launch::shortcuts::refresh_menu_icons);
+                }
                 lib.sync_now(cx);
                 lib.friends_watch(cx);
                 lib.startup_updates(cx);

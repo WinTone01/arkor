@@ -73,7 +73,7 @@ pub fn desktop_entry(id: &GameId, name: &str, icon: Option<&Path>) -> String {
         }
     };
     let mut text = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nComment=Play with Arkor\nExec={} launch {}\nCategories=Game;\nTerminal=false\n",
+        "[Desktop Entry]\nType=Application\nName={}\nExec={} launch {}\nCategories=Game;\nTerminal=false\n",
         name.replace('\n', " "),
         quote(&arkor_exe().display().to_string()),
         quote(&id.to_string()),
@@ -86,6 +86,134 @@ pub fn desktop_entry(id: &GameId, name: &str, icon: Option<&Path>) -> String {
         )
     ));
     text
+}
+
+fn icons_dir() -> anyhow::Result<PathBuf> {
+    Ok(dirs::data_dir()
+        .context("no XDG data dir")?
+        .join("arkor/icons"))
+}
+
+/// A square 256×256 icon of the game made from `picture` (its cover), as Heroic makes one
+/// from a game's art: the upper middle of a tall cover, the middle of a wide one.
+pub fn make_icon(id: &GameId, picture: &Path) -> anyhow::Result<PathBuf> {
+    let dir = icons_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{}.png", slug(id)));
+    square_icon(picture, &path)?;
+    Ok(path)
+}
+
+fn square_icon(picture: &Path, out: &Path) -> anyhow::Result<()> {
+    let img = image::ImageReader::open(picture)?
+        .with_guessed_format()?
+        .decode()
+        .with_context(|| format!("reading {}", picture.display()))?;
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h);
+    // A tall cover: a third of the spare height above the square (titles sit high).
+    let (x, y) = if h > w {
+        (0, (h - side) / 3)
+    } else {
+        ((w - side) / 2, 0)
+    };
+    let square = img.crop_imm(x, y, side, side).resize_exact(
+        256,
+        256,
+        image::imageops::FilterType::Triangle,
+    );
+    square.save_with_format(out, image::ImageFormat::Png)?;
+    Ok(())
+}
+
+/// The library game's cover, when Arkor has one.
+fn cover_of(id: &GameId) -> Option<PathBuf> {
+    let lib = arkor_core::library::Library::load().ok()?;
+    let g = lib.get(&id.id)?;
+    crate::covers::cover_for(g)
+}
+
+/// The icon for a shortcut: a square made from `cover` (or the game's cover), else the
+/// generic game icon.
+fn icon_of(id: &GameId, cover: Option<&Path>) -> Option<PathBuf> {
+    let cover = cover.map(Path::to_path_buf).or_else(|| cover_of(id))?;
+    // Already one of ours.
+    if icons_dir().is_ok_and(|d| cover.starts_with(d)) {
+        return Some(cover);
+    }
+    make_icon(id, &cover)
+        .map_err(|e| eprintln!("arkor: no icon for the shortcut: {e:#}"))
+        .ok()
+}
+
+/// Gives Arkor's menu entries (and their desktop copies) the game's own icon where they
+/// still have the generic one, e.g. a game whose cover came after it was installed. Quick
+/// when there is nothing to do. Blocking.
+pub fn refresh_menu_icons() {
+    let Ok(dir) = applications_dir() else { return };
+    let files = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.starts_with("arkor-") && n.ends_with(".desktop") && n != "arkor-url.desktop"
+            })
+        });
+    for file in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let generic =
+            text.contains("\nIcon=applications-games") || text.contains("Comment=Play with Arkor");
+        if !generic {
+            continue;
+        }
+        let Some(id) = text
+            .lines()
+            .find_map(|l| l.strip_prefix("Exec="))
+            .and_then(|e| e.rsplit(" launch ").next())
+            .and_then(|i| i.trim().trim_matches('"').parse::<GameId>().ok())
+        else {
+            continue;
+        };
+        let Some(name) = text.lines().find_map(|l| l.strip_prefix("Name=")) else {
+            continue;
+        };
+        let icon = icon_of(&id, None);
+        let new = desktop_entry(&id, name, icon.as_deref());
+        if new == text {
+            continue;
+        }
+        let _ = std::fs::write(&file, &new);
+        if let Some(copy) = dirs::desktop_dir().map(|d| d.join(desktop_file_name(&id)))
+            && copy.is_file()
+        {
+            let _ = std::fs::write(copy, &new);
+        }
+    }
+}
+
+/// After the game's cover changed: its menu entry (and desktop copy), if it has one, gets
+/// an icon made from the new cover. Blocking.
+pub fn refresh_entry(id: &GameId) {
+    let Ok(file) = applications_dir().map(|d| d.join(desktop_file_name(id))) else {
+        return;
+    };
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return;
+    };
+    let Some(name) = text.lines().find_map(|l| l.strip_prefix("Name=")) else {
+        return;
+    };
+    let new = desktop_entry(id, name, icon_of(id, None).as_deref());
+    let _ = std::fs::write(&file, &new);
+    if let Some(copy) = dirs::desktop_dir().map(|d| d.join(desktop_file_name(id)))
+        && copy.is_file()
+    {
+        let _ = std::fs::write(copy, &new);
+    }
 }
 
 pub fn menu_entry_exists(id: &GameId) -> bool {
@@ -102,7 +230,8 @@ pub fn add_menu_entry(
     let dir = applications_dir()?;
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(desktop_file_name(id));
-    let text = desktop_entry(id, name, icon);
+    let icon = icon_of(id, icon);
+    let text = desktop_entry(id, name, icon.as_deref());
     std::fs::write(&path, &text)?;
     if on_desktop {
         let desktop = dirs::desktop_dir().context("no desktop folder")?;
@@ -484,5 +613,22 @@ mod tests {
         assert!(text.contains("Name=A B\n"));
         assert!(text.contains(" launch local:a-b\n"));
         assert!(text.contains("Icon=/x/y z.png\n"));
+        assert!(
+            !text.contains("Comment="),
+            "no subtitle under the name, as Heroic"
+        );
+    }
+
+    #[test]
+    fn makes_a_square_icon_from_a_tall_cover() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cover = tmp.path().join("c.png");
+        image::RgbImage::from_pixel(600, 900, image::Rgb([200, 30, 30]))
+            .save(&cover)
+            .unwrap();
+        let icon = tmp.path().join("icon.png");
+        square_icon(&cover, &icon).unwrap();
+        let img = image::open(&icon).unwrap();
+        assert_eq!((img.width(), img.height()), (256, 256));
     }
 }
