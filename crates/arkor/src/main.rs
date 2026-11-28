@@ -892,11 +892,11 @@ fn shortcut(args: &[String]) -> anyhow::Result<()> {
     match arg(args, 1)?.as_str() {
         "menu" => println!(
             "{}",
-            shortcuts::add_menu_entry(&id, &name, icon.as_deref(), false)?.display()
+            shortcuts::add_menu_entry(&id, &name, None, false)?.display()
         ),
         "desktop" => println!(
             "{}",
-            shortcuts::add_menu_entry(&id, &name, icon.as_deref(), true)?.display()
+            shortcuts::add_menu_entry(&id, &name, None, true)?.display()
         ),
         "steam" => println!(
             "added to {} Steam account(s); start Steam to see it",

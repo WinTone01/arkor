@@ -1789,14 +1789,9 @@ impl Library {
             let Some(game) = this.selected_game().cloned() else {
                 return;
             };
-            let icon = this.covers.get(&game.id.id).cloned().flatten();
+            // The game's own icon is picked there (as Heroic picks it).
             this.status = Some(
-                match arkor_launch::shortcuts::add_menu_entry(
-                    &game.id,
-                    &game.name,
-                    icon.as_deref(),
-                    desktop,
-                ) {
+                match arkor_launch::shortcuts::add_menu_entry(&game.id, &game.name, None, desktop) {
                     Ok(_) if desktop => this
                         .tr(
                             "Added to the app menu and the desktop.",

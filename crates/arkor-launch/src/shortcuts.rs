@@ -88,62 +88,61 @@ pub fn desktop_entry(id: &GameId, name: &str, icon: Option<&Path>) -> String {
     text
 }
 
-fn icons_dir() -> anyhow::Result<PathBuf> {
-    Ok(dirs::data_dir()
-        .context("no XDG data dir")?
-        .join("arkor/icons"))
-}
-
-/// A square 256×256 icon of the game made from `picture` (its cover), as Heroic makes one
-/// from a game's art: the upper middle of a tall cover, the middle of a wide one.
-pub fn make_icon(id: &GameId, picture: &Path) -> anyhow::Result<PathBuf> {
-    let dir = icons_dir()?;
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{}.png", slug(id)));
-    square_icon(picture, &path)?;
-    Ok(path)
-}
-
-fn square_icon(picture: &Path, out: &Path) -> anyhow::Result<()> {
-    let img = image::ImageReader::open(picture)?
-        .with_guessed_format()?
-        .decode()
-        .with_context(|| format!("reading {}", picture.display()))?;
-    let (w, h) = (img.width(), img.height());
-    let side = w.min(h);
-    // A tall cover: a third of the spare height above the square (titles sit high).
-    let (x, y) = if h > w {
-        (0, (h - side) / 3)
-    } else {
-        ((w - side) / 2, 0)
-    };
-    let square = img.crop_imm(x, y, side, side).resize_exact(
-        256,
-        256,
-        image::imageops::FilterType::Triangle,
-    );
-    square.save_with_format(out, image::ImageFormat::Png)?;
-    Ok(())
-}
-
-/// The library game's cover, when Arkor has one.
-fn cover_of(id: &GameId) -> Option<PathBuf> {
+/// The game's own icon, as Heroic picks one (it never makes one): an icon file the game
+/// ships (GOG's `goggame-<id>.ico`, a native GOG game's `support/icon.png`, an `.ico` in
+/// its folder), the icon Steam installed for a Steam game, else its cover as it is (Heroic
+/// uses a store's box art the same way).
+fn own_icon(id: &GameId) -> Option<PathBuf> {
     let lib = arkor_core::library::Library::load().ok()?;
     let g = lib.get(&id.id)?;
+    if let Some(icon) = g.to_game().install_dir.and_then(|d| icon_in_folder(&d)) {
+        return Some(icon);
+    }
+    if let arkor_core::library::GameKind::Steam { appid } = &g.kind {
+        let icons = dirs::data_dir()?.join("icons/hicolor");
+        for size in ["256x256", "128x128", "96x96", "64x64", "48x48", "32x32"] {
+            let p = icons
+                .join(size)
+                .join(format!("apps/steam_icon_{appid}.png"));
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
     crate::covers::cover_for(g)
 }
 
-/// The icon for a shortcut: a square made from `cover` (or the game's cover), else the
-/// generic game icon.
-fn icon_of(id: &GameId, cover: Option<&Path>) -> Option<PathBuf> {
-    let cover = cover.map(Path::to_path_buf).or_else(|| cover_of(id))?;
-    // Already one of ours.
-    if icons_dir().is_ok_and(|d| cover.starts_with(d)) {
-        return Some(cover);
+/// An icon file a game ships in its folder.
+fn icon_in_folder(dir: &Path) -> Option<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let name = |f: &PathBuf| {
+        f.file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default()
+    };
+    if let Some(gog) = files
+        .iter()
+        .find(|f| name(f).starts_with("goggame-") && name(f).ends_with(".ico"))
+    {
+        return Some(gog.clone());
     }
-    make_icon(id, &cover)
-        .map_err(|e| eprintln!("arkor: no icon for the shortcut: {e:#}"))
-        .ok()
+    let native = dir.join("support/icon.png");
+    if native.is_file() {
+        return Some(native);
+    }
+    files.into_iter().find(|f| name(f).ends_with(".ico"))
+}
+
+/// The icon for a shortcut: the picture given (the caller's choice), else the game's own.
+fn icon_of(id: &GameId, given: Option<&Path>) -> Option<PathBuf> {
+    given.map(Path::to_path_buf).or_else(|| own_icon(id))
 }
 
 /// Gives Arkor's menu entries (and their desktop copies) the game's own icon where they
@@ -165,8 +164,10 @@ pub fn refresh_menu_icons() {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
-        let generic =
-            text.contains("\nIcon=applications-games") || text.contains("Comment=Play with Arkor");
+        // The generic icon, the old subtitle, or a square Arkor cut from the cover before.
+        let generic = text.contains("\nIcon=applications-games")
+            || text.contains("Comment=Play with Arkor")
+            || text.contains("/arkor/icons/");
         if !generic {
             continue;
         }
@@ -617,18 +618,5 @@ mod tests {
             !text.contains("Comment="),
             "no subtitle under the name, as Heroic"
         );
-    }
-
-    #[test]
-    fn makes_a_square_icon_from_a_tall_cover() {
-        let tmp = tempfile::tempdir().unwrap();
-        let cover = tmp.path().join("c.png");
-        image::RgbImage::from_pixel(600, 900, image::Rgb([200, 30, 30]))
-            .save(&cover)
-            .unwrap();
-        let icon = tmp.path().join("icon.png");
-        square_icon(&cover, &icon).unwrap();
-        let img = image::open(&icon).unwrap();
-        assert_eq!((img.width(), img.height()), (256, 256));
     }
 }
