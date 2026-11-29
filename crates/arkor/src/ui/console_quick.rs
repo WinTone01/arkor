@@ -319,17 +319,22 @@ impl Library {
             ),
         ];
         let q = &self.console.quick;
-        let mut toggles = vec![pill_opt(Opt::Muted, "volume-x", self.tr("Mute", "Sessiz"))];
-        if q.hud.is_some() {
-            toggles.push(pill_opt(
-                Opt::HudShown,
-                "gauge",
-                self.tr("Overlay", "Gösterge"),
+        // The levels: two tall bars at the left of the sheet.
+        rows.push(opt(Opt::Volume, "volume-2", self.tr("Volume", "Ses")));
+        if q.hud.is_some() && !q.gamescope {
+            rows.push(opt(
+                Opt::FpsLimit,
+                "timer",
+                self.tr("Frame limit", "Kare sınırı"),
             ));
         }
-        let mut toggles = Row::new(Kind::Pills, toggles);
-        toggles.title = Some(self.tr("Quick settings", "Hızlı ayarlar").into());
-        rows.push(toggles);
+        // The switches and the camera: round buttons, two beside each other.
+        let mut toggles = Vec::new();
+        if q.hud.is_some() {
+            toggles.push(pill_opt(Opt::HudShown, "gauge", "FPS"));
+        }
+        toggles.push(pill_opt(Opt::Muted, "volume-x", self.tr("Mute", "Sessiz")));
+        rows.push(Row::new(Kind::Pills, toggles));
         let mut camera = Vec::new();
         if quick::can_screenshot() {
             camera.push(Item::pill(
@@ -355,22 +360,8 @@ impl Library {
         if !camera.is_empty() {
             rows.push(Row::new(Kind::Pills, camera));
         }
-        let mut volume = opt(Opt::Volume, "volume-2", self.tr("Volume", "Ses düzeyi"));
-        volume.title = Some(self.tr("Levels", "Düzeyler").into());
-        rows.push(volume);
-        if q.hud.is_some() && !q.gamescope {
-            rows.push(opt(
-                Opt::FpsLimit,
-                "timer",
-                self.tr("Frame limit", "Kare sınırı"),
-            ));
-        }
         if self.sys_has_profiles() {
-            rows.push(opt(
-                Opt::PowerProfile,
-                "zap",
-                self.tr("Power profile", "Güç profili"),
-            ));
+            rows.push(opt(Opt::PowerProfile, "zap", self.tr("Power", "Güç")));
         }
         rows
     }

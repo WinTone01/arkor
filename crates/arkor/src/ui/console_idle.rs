@@ -301,55 +301,35 @@ impl Library {
                         room.child(cover_art::backdrop(b.path.clone(), Size::Wide, 0.).size_full()),
                     );
             }
-            // Only a cover: its colours fill the room, the cover stands at the right.
-            let ph = vh * 0.62;
+            // Only a cover: its colours, softened, fill the room.
             div()
                 .absolute()
                 .inset_0()
                 .opacity(opacity.max(0.001))
                 .child(
-                    room.opacity(0.55)
+                    room.opacity(0.9)
                         .child(cover_art::backdrop(b.path.clone(), Size::Blur, 0.).size_full()),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px((vh - ph) * 0.42 - dy))
-                        .right(px(margin * 1.6 - dx))
-                        .w(px(ph / 1.5))
-                        .h(px(ph))
-                        .opacity(0.92)
-                        .rounded(px(24. * u))
-                        .shadow(vec![gpui::BoxShadow {
-                            color: gpui::black().opacity(0.65),
-                            offset: gpui::point(px(0.), px(34. * u)),
-                            blur_radius: px(110. * u),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
-                        .child(cover_art::cover(b.path.clone(), 24. * u, false).size_full()),
                 )
         };
         let fade = s
             .picture
             .as_ref()
             .map_or(1., |(_, _, at)| since(Some(*at), 2200.));
-        let name = s
+        let shown_game = s
             .picture
             .as_ref()
             .and_then(|(_, id, _)| self.library.get(id))
-            .map(|g| g.name.clone());
-        let mut things = div().flex().items_center().gap(px(28. * u));
+            .map(|g| (g.id.clone(), g.name.clone()));
+        let cover = shown_game
+            .as_ref()
+            .and_then(|(id, _)| self.covers.get(id).cloned().flatten());
+        let mut things = div().flex().items_center().gap(px(24. * u));
         let thing = |icon: &'static str, text: String| {
             div()
                 .flex()
                 .items_center()
-                .gap(px(10. * u))
-                .child(super::style::icon(
-                    icon,
-                    22. * u,
-                    pal::text_soft().opacity(0.75),
-                ))
+                .gap(px(8. * u))
+                .child(super::style::icon(icon, 20. * u, pal::text_soft()))
                 .child(text)
         };
         if let Some(e) = arkor_launch::progress::list().iter().find(|e| !e.external) {
@@ -387,57 +367,81 @@ impl Library {
                         .flex()
                         .flex_col()
                         .gap(px(6. * u))
+                        .gap(px(4. * u))
                         .child(
                             div()
-                                .text_size(px(150. * u))
-                                .line_height(px(160. * u))
+                                .text_size(px(180. * u))
+                                .line_height(px(180. * u))
                                 .font_weight(FontWeight::LIGHT)
-                                .text_color(pal::text().opacity(0.92))
+                                .text_color(pal::text())
                                 .child(super::console_view::clock()),
                         )
                         .child(
                             div()
-                                .text_size(px(30. * u))
-                                .text_color(pal::text_soft().opacity(0.8))
+                                .text_size(px(32. * u))
+                                .text_color(pal::text_soft())
                                 .child(self.today()),
                         )
-                        .children(name.map(|n| {
-                            div()
-                                .mt(px(30. * u))
-                                .flex()
-                                .flex_col()
-                                .gap(px(2. * u))
-                                .child(
-                                    div()
-                                        .text_size(px(17. * u))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal::text_soft().opacity(0.55))
-                                        .child(
-                                            self.tr("FROM YOUR LIBRARY", "KÜTÜPHANENDEN")
-                                                .to_string(),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(30. * u))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal::text().opacity(0.85))
-                                        .child(n),
-                                )
-                        }))
-                        .child(
-                            things
-                                .mt(px(14. * u))
-                                .text_size(px(21. * u))
-                                .text_color(pal::text_soft().opacity(0.75)),
-                        ),
+                        // The game the picture is of, as a small card.
+                        .children(shown_game.map(|(_, n)| {
+                            div().mt(px(40. * u)).flex().child(
+                                div()
+                                    .h(px(88. * u))
+                                    .pl(px(10. * u))
+                                    .pr(px(22. * u))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(16. * u))
+                                    .rounded(px(20. * u))
+                                    .bg(super::style::cpal::glass())
+                                    .border_1()
+                                    .border_color(super::style::cpal::glass_line())
+                                    .children(cover.clone().map(|c| {
+                                        cover_art::cover(c, 8. * u, false)
+                                            .w(px(44. * u))
+                                            .h(px(66. * u))
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2. * u))
+                                            .child(
+                                                super::console_view::spaced(
+                                                    self.tr("FROM YOUR LIBRARY", "KÜTÜPHANENDEN"),
+                                                    13. * u,
+                                                    0.1,
+                                                )
+                                                .text_size(px(13. * u))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(super::style::cpal::muted()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(20. * u))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(n),
+                                            ),
+                                    ),
+                            )
+                        })),
+                )
+                // What goes on, quietly at the top.
+                .child(
+                    things
+                        .absolute()
+                        .left(px(margin))
+                        .top(px(48. * u))
+                        .opacity(shown)
+                        .text_size(px(19. * u))
+                        .text_color(pal::text_soft()),
                 )
                 .child(
                     div()
                         .absolute()
                         .right(px(margin))
-                        .bottom(px(48. * u))
-                        .opacity(shown * 0.7)
+                        .bottom(px(60. * u))
+                        .opacity(shown)
                         .flex()
                         .items_center()
                         .gap(px(10. * u))
@@ -445,11 +449,19 @@ impl Library {
                         .text_color(pal::text_soft())
                         .child(
                             div()
-                                .px(px(10. * u))
-                                .py(px(3. * u))
-                                .rounded(px(8. * u))
+                                .h(px(32. * u))
+                                .min_w(px(32. * u))
+                                .px(px(8. * u))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(gpui::black().opacity(0.85))
                                 .border_1()
-                                .border_color(pal::text().opacity(0.3))
+                                .border_color(super::style::cpal::glass_line())
+                                .text_size(px(17. * u))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(pal::text())
                                 .child(if pad {
                                     self.pad_kind().glyph("A")
                                 } else {
@@ -474,12 +486,7 @@ impl Library {
         let month = tm.tm_mon.clamp(0, 11) as usize;
         match self.global.language {
             arkor_core::Language::Tr => format!(
-                "{} {} {}",
-                tm.tm_mday,
-                [
-                    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos",
-                    "Eylül", "Ekim", "Kasım", "Aralık"
-                ][month],
+                "{}, {} {}",
                 [
                     "Pazar",
                     "Pazartesi",
@@ -488,7 +495,12 @@ impl Library {
                     "Perşembe",
                     "Cuma",
                     "Cumartesi"
-                ][day]
+                ][day],
+                tm.tm_mday,
+                [
+                    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos",
+                    "Eylül", "Ekim", "Kasım", "Aralık"
+                ][month]
             ),
             arkor_core::Language::En => format!(
                 "{}, {} {}",
