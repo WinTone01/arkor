@@ -1783,7 +1783,12 @@ impl Library {
         let list = self.side_kind() == Side::List;
         let above = if list { 0. } else { 44. * u };
         let view_h = if list {
-            (f.vh - 134. * u - top).max(100.)
+            {
+                // Whole categories only, inside their panel.
+                let room = (f.vh - 120. * u - (top - 2. * u)).max(200. * u);
+                let n = ((room - 24. * u) / (60. * u)).floor().max(1.);
+                n * 60. * u + 12. * u
+            }
         } else {
             (f.vh - top - 78. * u).max(100.)
         };
@@ -2135,8 +2140,12 @@ impl Library {
             Kind::Pills => {
                 let mut line = div()
                     .absolute()
-                    .left(px(f.margin))
+                    // In the settings' right column, like their lines.
+                    .left(px(if side == Side::None { f.margin } else { line_x }))
                     .top(px(top + 8. * u))
+                    .when(side == Side::Inside, |d| {
+                        d.w(px(line_w)).flex_wrap().gap_y(px(12. * u))
+                    })
                     .flex()
                     .items_center()
                     .gap(px(12. * u));
@@ -3865,7 +3874,7 @@ mod tests {
 
 /// How a settings screen is laid out in two columns.
 #[derive(Clone, Copy, PartialEq)]
-enum Side {
+pub(super) enum Side {
     None,
     /// The categories themselves, at the left; the focused one's settings shown at the right.
     List,
@@ -3874,7 +3883,7 @@ enum Side {
 }
 
 impl Library {
-    fn side_kind(&self) -> Side {
+    pub(super) fn side_kind(&self) -> Side {
         match self.console.screen() {
             Screen::Settings | Screen::GameSettings(_) => Side::List,
             Screen::SettingsCat(_) | Screen::GameCat(..) => Side::Inside,
@@ -3892,67 +3901,6 @@ impl Library {
             Screen::GameCat(..) => Some(324.),
             _ => None,
         }
-    }
-
-    /// A settings line as a quiet preview (no focus, no clicks).
-    fn side_peek_line(&self, i: &Item, last: bool, u: f32) -> Div {
-        let (icon, value) = match &i.look {
-            Look::Line { icon, value, .. } => (*icon, value.clone()),
-            _ => ("circle", Value::None),
-        };
-        let value: Option<AnyElement> = match value {
-            Value::None => None,
-            Value::Text(t) | Value::Choice(t) => Some(
-                div()
-                    .max_w(px(420. * u))
-                    .truncate()
-                    .text_size(px(20. * u))
-                    .text_color(cpal::text_soft())
-                    .child(t)
-                    .into_any_element(),
-            ),
-            Value::Switch(on) => Some(
-                div()
-                    .w(px(52. * u))
-                    .h(px(30. * u))
-                    .p(px(3. * u))
-                    .rounded_full()
-                    .flex()
-                    .when(on, |d| d.justify_end())
-                    .bg(if on { pal::accent() } else { cpal::glass_hi() })
-                    .child(div().size(px(24. * u)).rounded_full().bg(gpui::white()))
-                    .into_any_element(),
-            ),
-        };
-        div()
-            .relative()
-            .h(px(80. * u))
-            .px(px(32. * u))
-            .flex()
-            .items_center()
-            .gap(px(18. * u))
-            .when(!last, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .left(px(32. * u))
-                        .right(px(32. * u))
-                        .bottom_0()
-                        .h(px(1.))
-                        .bg(cpal::glass_line()),
-                )
-            })
-            .child(style::icon(icon, 24. * u, cpal::text_soft()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(22. * u))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(i.label.clone()),
-            )
-            .children(value)
     }
 
     /// The still parts of a two-column settings screen: its header, the categories at the
@@ -4015,7 +3963,12 @@ impl Library {
         let head_top = if game.is_some() { 228. } else { 140. } * u;
         let head_size = if game.is_some() { 40. } else { 48. } * u;
         let panel_top = if game.is_some() { 232. } else { 140. } * u;
-        let panel_h = (f.vh - 120. * u - panel_top).max(200. * u);
+        // As tall as whole categories fit (none is cut at its bottom).
+        let panel_h = {
+            let room = (f.vh - 120. * u - panel_top).max(200. * u);
+            let n = ((room - 24. * u) / (60. * u)).floor().max(1.);
+            n * 60. * u + 24. * u
+        };
         // A category's title, and under it what it is about.
         let head = |title: String, help: &'static str| {
             div()
@@ -4148,38 +4101,122 @@ impl Library {
                     _ => None,
                 };
                 if let Some((title, help, rows)) = peek {
-                    let lines: Vec<&Item> = rows
-                        .iter()
-                        .filter_map(|r| r.items.first())
-                        .filter(|i| !is_accent(i))
-                        .take(7)
-                        .collect();
-                    let n = lines.len();
-                    let mut group = div()
+                    // The category as it is inside, still: the same groups at the same
+                    // places, so going in changes nothing but the focus.
+                    let open = match item.as_ref().map(|i| i.act.clone()) {
+                        Some(a) => a,
+                        None => Act::Nothing,
+                    };
+                    let rows_top = if game.is_some() { 336. } else { 261. } * u;
+                    let bottom = f.vh - 120. * u;
+                    let mut lines = div()
+                        .absolute()
+                        .left(px(right))
+                        .top(px(rows_top))
                         .w(px(right_w))
-                        .flex()
-                        .flex_col()
-                        .rounded(px(28. * u))
-                        .bg(cpal::glass())
-                        .border_1()
-                        .border_color(cpal::glass_line())
+                        .h(px((bottom - rows_top).max(0.)))
                         .overflow_hidden();
-                    for (k, i) in lines.into_iter().enumerate() {
-                        group = group.child(self.side_peek_line(i, k + 1 == n, u));
+                    let mut y = 0.;
+                    let line = |i: usize| rows.get(i).filter(|r| r.kind == Kind::Line);
+                    let alone = |r: &Row| r.items.first().is_some_and(is_accent);
+                    for (ix, r) in rows.iter().enumerate() {
+                        if y > bottom - rows_top {
+                            break;
+                        }
+                        let h = if r.kind == Kind::Line {
+                            group_h(r, u)
+                        } else {
+                            f.row_height(r, self.console.cols)
+                        };
+                        let mut at = div().absolute().left_0().top(px(y)).w(px(right_w)).h(px(h));
+                        let mut top = 0.;
+                        if let Some(t) = &r.title {
+                            at = at.child(
+                                div()
+                                    .absolute()
+                                    .left(px(4. * u))
+                                    .top(px(22. * u))
+                                    .text_size(px(20. * u))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cpal::muted())
+                                    .child(t.clone()),
+                            );
+                            top = 64. * u;
+                        }
+                        let Some(i) = r.items.first() else { continue };
+                        if r.kind == Kind::Line {
+                            let first = ix == 0
+                                || r.title.is_some()
+                                || alone(r)
+                                || line(ix - 1).is_none_or(alone);
+                            let last = line(ix + 1).is_none_or(|n| n.title.is_some() || alone(n))
+                                || alone(r);
+                            let el = if is_accent(i) {
+                                self.accent_card(i, 9000 + ix, 0., f, cx)
+                            } else {
+                                self.console_line_as(
+                                    i,
+                                    ("peek", ix),
+                                    0.,
+                                    LineStyle::Group(first, last),
+                                    f,
+                                    cx,
+                                )
+                            };
+                            let lh = if is_accent(i) { 170. * u } else { h - top };
+                            at = at.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .top(px(top))
+                                    .w(px(right_w))
+                                    .h(px(lh))
+                                    .child(el),
+                            );
+                        } else {
+                            let mut pills = div()
+                                .absolute()
+                                .left_0()
+                                .top(px(top + 8. * u))
+                                .flex()
+                                .items_center()
+                                .gap(px(12. * u));
+                            for (c, p) in r.items.iter().enumerate() {
+                                pills = pills.child(self.console_pill(
+                                    p,
+                                    ("peek-pill", ix, c),
+                                    0.,
+                                    f,
+                                    cx,
+                                ));
+                            }
+                            at = at.child(pills);
+                        }
+                        lines = lines.child(at);
+                        y += h;
                     }
-                    out = out.child(
+                    // A click on it opens the category; its lines do not answer here.
+                    let go = open.clone();
+                    lines = lines.child(
                         div()
+                            .id("console-peek")
                             .absolute()
-                            .left(px(right))
-                            .top(px(head_top))
-                            .w(px(right_w))
-                            .flex()
-                            .flex_col()
-                            .gap(px(28. * u))
-                            .opacity(0.85)
-                            .child(head(title, help))
-                            .when(n > 0, |d| d.child(group)),
+                            .inset_0()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.console_do(go.clone(), w, cx)
+                            })),
                     );
+                    out = out
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(right))
+                                .top(px(head_top))
+                                .w(px(right_w))
+                                .child(head(title, help)),
+                        )
+                        .child(lines);
                 }
             }
             Side::None => {}
@@ -4213,6 +4250,32 @@ fn on_badge(text: String, focused: bool, u: f32) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(gpui::white())
         .child(text)
+}
+
+/// How many lines a row of buttons takes in `width` (their width is guessed from their words).
+fn pill_lines(r: &Row, width: f32, u: f32) -> f32 {
+    let mut lines = 1.;
+    let mut x = 0.;
+    for i in &r.items {
+        let w = (i.label.chars().count() as f32 * 11.5 + 56. + 35.) * u;
+        if x > 0. && x + w > width {
+            lines += 1.;
+            x = 0.;
+        }
+        x += w + 12. * u;
+    }
+    lines
+}
+
+/// How tall a line of a settings group is, with its group's title over it.
+fn group_h(r: &Row, u: f32) -> f32 {
+    let head = if r.title.is_some() { 64. } else { 0. };
+    let body = match r.items.first() {
+        Some(i) if is_accent(i) => 198.,
+        Some(i) if !i.sub.is_empty() => 96.,
+        _ => 80.,
+    };
+    (head + body) * u
 }
 
 /// The line of the accent colour (a card of colours in the settings).
@@ -5214,14 +5277,11 @@ impl Library {
         }
         match self.side_kind() {
             Side::List if r.kind == Kind::Line => 60. * u,
-            Side::Inside if r.kind == Kind::Line => {
-                let head = if r.title.is_some() { 64. } else { 0. };
-                let body = match r.items.first() {
-                    Some(i) if is_accent(i) => 198.,
-                    Some(i) if !i.sub.is_empty() => 96.,
-                    _ => 80.,
-                };
-                (head + body) * u
+            Side::Inside if r.kind == Kind::Line => group_h(r, u),
+            // Buttons in the right column go on to a second line when they do not fit.
+            Side::Inside if r.kind == Kind::Pills => {
+                let lines = pill_lines(r, f.width - 500. * u, u);
+                f.row_height(r, cols) + (lines - 1.) * 76. * u
             }
             _ => f.row_height(r, cols),
         }

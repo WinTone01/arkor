@@ -239,6 +239,11 @@ fn console_mode_screens() {
     cx.simulate_keystrokes("right enter");
     assert_eq!(screen(cx), Screen::Settings);
     assert_eq!(view.read_with(cx, |l, _| l.console.top), None);
+    // Right on a category goes into it, left comes back out.
+    cx.simulate_keystrokes("right");
+    assert!(matches!(screen(cx), Screen::SettingsCat(_)));
+    cx.simulate_keystrokes("left");
+    assert_eq!(screen(cx), Screen::Settings);
     cx.simulate_keystrokes("escape");
     assert_eq!(screen(cx), Screen::Home);
 

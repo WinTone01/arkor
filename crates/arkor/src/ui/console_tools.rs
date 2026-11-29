@@ -431,6 +431,10 @@ impl Library {
         }
         for (n, t) in tools.iter().enumerate() {
             let (act, value) = match &t.found {
+                // Found without a version to tell.
+                Some(v) if v == "installed" => {
+                    (Act::Nothing, self.tr("installed", "kurulu").to_string())
+                }
                 Some(v) => (Act::Nothing, v.clone()),
                 None if self.system.installing => (Act::Nothing, "—".into()),
                 None if aur.contains(&t.package) => (

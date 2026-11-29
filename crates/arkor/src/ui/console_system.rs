@@ -385,7 +385,7 @@ impl Library {
                     list.sort();
                 }
                 list.into_iter()
-                    .map(|p| (format!("{p} %"), p.to_string()))
+                    .map(|p| (self.percent(p as f32 / 100.), p.to_string()))
                     .collect()
             }
             Opt::PowerProfile => self

@@ -2430,6 +2430,10 @@ impl Library {
                 Screen::Settings,
                 Screen::SettingsCat(super::console_settings::AppCat::Looks),
             ],
+            Some("accounts") => vec![
+                Screen::Settings,
+                Screen::SettingsCat(super::console_settings::AppCat::Stores),
+            ],
             Some("games") => vec![
                 Screen::Settings,
                 Screen::SettingsCat(super::console_settings::AppCat::Games),
@@ -3241,6 +3245,35 @@ impl Library {
             self.cue(Cue::Turn);
             cx.notify();
             return;
+        }
+        // The settings: right on a category goes into it, left from its settings back out.
+        if over.is_none() && dy == 0 && dx != 0 {
+            use super::console_view::Side;
+            match self.side_kind() {
+                Side::List if dx > 0 => {
+                    if let Some(Item {
+                        act: act @ Act::Screen(_),
+                        ..
+                    }) = self.focused_item(&rows)
+                    {
+                        self.cue(Cue::Open);
+                        self.console_do(act, window, cx);
+                        cx.notify();
+                        return;
+                    }
+                }
+                Side::Inside if dx < 0 => {
+                    let focus = self.console_focus(&rows).clone();
+                    let wide = rows.get(focus.row).map_or(1, |r| r.items.len());
+                    if wide <= 1 || focus.col() == 0 {
+                        self.cue(Cue::Back);
+                        self.console_back(cx);
+                        cx.notify();
+                        return;
+                    }
+                }
+                _ => {}
+            }
         }
         // A long text moves.
         if dy != 0 && matches!(over, Some(Overlay::Read(..))) {
