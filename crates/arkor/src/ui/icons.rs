@@ -28,6 +28,28 @@ impl AssetSource for ArkorAssets {
         if let Some(bytes) = store {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+        // The pads' and the keyboard's signs in console mode's hints (from the design).
+        let pad: Option<&'static [u8]> = match path {
+            "arkor/pad-bumper.svg" => Some(include_bytes!("../../assets/pad/bumper.svg")),
+            "arkor/pad-dpad-rest.svg" => Some(include_bytes!("../../assets/pad/dpad-rest.svg")),
+            "arkor/pad-dpad-top.svg" => Some(include_bytes!("../../assets/pad/dpad-top.svg")),
+            "arkor/pad-kb-backspace.svg" => {
+                Some(include_bytes!("../../assets/pad/kb-backspace.svg"))
+            }
+            "arkor/pad-kb-enter.svg" => Some(include_bytes!("../../assets/pad/kb-enter.svg")),
+            "arkor/pad-kb-left.svg" => Some(include_bytes!("../../assets/pad/kb-left.svg")),
+            "arkor/pad-kb-right.svg" => Some(include_bytes!("../../assets/pad/kb-right.svg")),
+            "arkor/pad-ps-a.svg" => Some(include_bytes!("../../assets/pad/ps-a.svg")),
+            "arkor/pad-ps-b.svg" => Some(include_bytes!("../../assets/pad/ps-b.svg")),
+            "arkor/pad-ps-menu.svg" => Some(include_bytes!("../../assets/pad/ps-menu.svg")),
+            "arkor/pad-ps-x.svg" => Some(include_bytes!("../../assets/pad/ps-x.svg")),
+            "arkor/pad-ps-y.svg" => Some(include_bytes!("../../assets/pad/ps-y.svg")),
+            "arkor/pad-xbox-menu.svg" => Some(include_bytes!("../../assets/pad/xbox-menu.svg")),
+            _ => None,
+        };
+        if let Some(bytes) = pad {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         if let Some(name) = path.strip_prefix("arkor/") {
             return gpui::assets::AllAssets.load(&format!("icons/{name}"));
         }

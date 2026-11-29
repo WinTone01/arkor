@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, BoxShadow, Context, Div, FontWeight, Window, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, relative,
+    linear_gradient, point, prelude::*, px, relative, svg,
 };
 
 use super::console::{Act, Art, Item, Kind, Look, Nav, Opt, Overlay, Row, Screen, Value};
@@ -1327,36 +1327,130 @@ impl Library {
                             .opacity(if self.console.intro.is_some() { 0. } else { 1. })
                             .child(style::logo(48. * u)),
                     )
-                    .child(hint("LB", "⇧Tab"))
+                    .child(hint("LB", "⇧Tab").opacity(0.8))
                     .child(tabs)
-                    .child(hint("RB", "Tab")),
+                    .child(hint("RB", "Tab").opacity(0.8)),
             )
             .child(right)
     }
 
-    /// A button or key as drawn in hints.
+    /// A button or key as drawn in hints, as in the design's signs: the pad's buttons as
+    /// black discs (PlayStation's shapes, Xbox's letters), its shoulders, the menu button
+    /// and the cross; the keyboard's keys as black keys with their names or signs.
     fn console_glyph(&self, text: &'static str, f: Frame) -> Div {
         let u = f.u;
-        div()
-            .h(px(32. * u))
-            .min_w(px(32. * u))
-            .px(px(8. * u))
-            .flex()
-            .items_center()
-            .justify_center()
-            // Like the pad's own buttons: a dark disc (or key) with a white sign.
-            .rounded(px(if text.chars().count() == 1 { 16. } else { 9. } * u))
-            .bg(gpui::black().opacity(0.85))
-            .border_1()
-            .border_color(cpal::glass_line())
-            .text_size(px(17. * u))
-            .font_weight(FontWeight::BOLD)
-            .text_color(cpal::text())
-            .child(if self.console.pad {
-                self.pad_kind().glyph(text)
-            } else {
-                text
-            })
+        let sign = |name: &str, w: f32, color: gpui::Hsla| {
+            svg()
+                .path(gpui::SharedString::from(format!("arkor/pad-{name}.svg")))
+                .w(px(w * u))
+                .h(px(32. * u))
+                .flex_none()
+                .text_color(color)
+        };
+        let white = gpui::white();
+        let black = gpui::black();
+        // A black key (or disc) with what is on it.
+        let cap = |round: bool| {
+            div()
+                .flex_none()
+                .h(px(32. * u))
+                .min_w(px(32. * u))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(if round { 16. } else { 8. } * u))
+                .bg(black)
+                .text_color(white)
+                .font_weight(FontWeight::BOLD)
+        };
+        let word = |w: &str| {
+            cap(false)
+                .px(px(6. * u))
+                .text_size(px(16. * u))
+                .child(w.to_uppercase())
+        };
+        if !self.console.pad {
+            return match text {
+                "↵" => cap(false).child(sign("kb-enter", 40., white)),
+                "⌫" => cap(false).child(sign("kb-backspace", 40., white)),
+                "◀ ▶" => div()
+                    .flex()
+                    .gap(px(4. * u))
+                    .child(cap(false).child(sign("kb-left", 32., white)))
+                    .child(cap(false).child(sign("kb-right", 32., white))),
+                t if t.contains(' ') || t.starts_with('⇧') => {
+                    // Keys pressed together: one after the other.
+                    let parts: Vec<String> = match t.strip_prefix('⇧') {
+                        Some(rest) => vec!["Shift".into(), rest.into()],
+                        None => t.split(' ').map(String::from).collect(),
+                    };
+                    let mut row = div().flex().gap(px(4. * u));
+                    for p in parts {
+                        row = row.child(word(&p));
+                    }
+                    row
+                }
+                t => word(t),
+            };
+        }
+        let kind = self.pad_kind();
+        let ps = kind == gamepad::Kind::PlayStation;
+        match text {
+            "A" | "B" | "X" | "Y" if ps => cap(true).child(sign(
+                match text {
+                    "A" => "ps-a",
+                    "B" => "ps-b",
+                    "X" => "ps-x",
+                    _ => "ps-y",
+                },
+                32.,
+                white,
+            )),
+            "A" | "B" | "X" | "Y" => cap(true).text_size(px(18. * u)).child(kind.glyph(text)),
+            // The shoulders: their own shape, the name on it.
+            "LB" | "RB" => div()
+                .relative()
+                .size(px(32. * u))
+                .flex_none()
+                .child(div().absolute().inset_0().child(sign("bumper", 32., black)))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .pt(px(6. * u))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(15. * u))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(white)
+                        .child(kind.glyph(text)),
+                ),
+            "Menu" if ps => cap(false)
+                .rounded(px(3. * u))
+                .child(sign("ps-menu", 32., white)),
+            "Menu" if kind == gamepad::Kind::Xbox => cap(true).child(sign("xbox-menu", 32., white)),
+            "◀ ▶" => div()
+                .relative()
+                .size(px(32. * u))
+                .flex_none()
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(sign("dpad-rest", 32., black)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(sign("dpad-top", 32., white)),
+                ),
+            t => cap(true)
+                .px(px(8. * u))
+                .text_size(px(16. * u))
+                .child(kind.glyph(t)),
+        }
     }
 
     fn console_footer(&self, item: &Option<Item>, f: Frame, cx: &mut Context<Self>) -> Div {
