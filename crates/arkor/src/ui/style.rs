@@ -24,20 +24,21 @@ pub mod cpal {
     pub fn bg() -> Hsla {
         rgb(0x06070b).into()
     }
-    /// A glass surface, and a brighter one (buttons, the chosen segment).
+    /// A glass surface, and a brighter one (buttons, the chosen segment). Smoked, so
+    /// white writing stays readable over a bright picture.
     pub fn glass() -> Hsla {
-        white(0.08)
+        Hsla::from(rgb(0x1b1c25)).opacity(0.78)
     }
     pub fn glass_hi() -> Hsla {
-        white(0.16)
+        Hsla::from(rgb(0x2c2d39)).opacity(0.88)
     }
     /// The hairline at a glass surface's edge.
     pub fn glass_line() -> Hsla {
-        white(0.18)
+        white(0.16)
     }
     /// Smoked glass: sheets over the screen, the hint bar.
     pub fn glass_dark() -> Hsla {
-        Hsla::from(rgb(0x0b0c12)).opacity(0.72)
+        Hsla::from(rgb(0x0b0c12)).opacity(0.88)
     }
     /// What has the focus is white, its writing dark.
     pub fn focus() -> Hsla {
@@ -50,10 +51,10 @@ pub mod cpal {
         gpui::white()
     }
     pub fn text_soft() -> Hsla {
-        white(0.74)
+        white(0.8)
     }
     pub fn muted() -> Hsla {
-        white(0.52)
+        white(0.62)
     }
     /// Laid over the covers that do not have the focus.
     pub fn dim() -> Hsla {
