@@ -154,6 +154,8 @@ pub(super) enum Opt {
     /// The quick menu's: the game's performance overlay, and its frame limit.
     HudShown,
     FpsLimit,
+    /// The quick menu's: the computer stays awake while this game runs.
+    KeepAwake,
     /// Whose button marks are shown.
     PadGlyphs,
     /// The screen darkens, the computer sleeps, after so many minutes without input.
@@ -836,6 +838,10 @@ pub(super) struct Console {
     pub(super) sizes: HashMap<String, Option<u64>>,
     /// The focus is up on the top bar's buttons: search (0) or the settings (1).
     pub(super) top: Option<usize>,
+    /// The quick menu keeps the computer awake for a game: its library entry, the holder.
+    pub(super) awake: Option<(String, std::process::Child)>,
+    /// A button held to be sure (A on a pad): what it does, and since when.
+    pub(super) hold: Option<(Act, Instant)>,
 }
 
 impl Console {
@@ -3088,6 +3094,18 @@ impl Library {
         if !self.console.on {
             return;
         }
+        // A let go before what is held to be sure was done: nothing happens.
+        if nav == Nav::Release {
+            if self.console.hold.take().is_some() {
+                self.cue(Cue::Back);
+                cx.notify();
+            }
+            return;
+        }
+        // Anything else pressed meanwhile: what was held is let go.
+        if nav != Nav::Accept {
+            self.console.hold = None;
+        }
         // A dark screen only wakes.
         if self.idle_input() {
             return cx.notify();
@@ -3276,6 +3294,12 @@ impl Library {
                 focus.clamp(&rows);
                 let (row, col) = (focus.row, focus.col());
                 if let Some(item) = rows.get(row).and_then(|r| r.items.get(col)) {
+                    // Shutting down, restarting or closing the game: A is held to be sure.
+                    if self.needs_hold(&item.act) {
+                        self.console.hold = Some((item.act.clone(), Instant::now()));
+                        cx.notify();
+                        return;
+                    }
                     self.console_do(item.act.clone(), window, cx);
                 }
             }
@@ -3322,6 +3346,35 @@ impl Library {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// What the pad's A is held for (the mouse and the keyboard do it at once).
+    pub(super) fn needs_hold(&self, act: &Act) -> bool {
+        self.console.pad
+            && match act {
+                Act::Power(Power::Off | Power::Restart) => true,
+                Act::Stop(_) => {
+                    self.console.overlay.is_none()
+                        && matches!(self.console.screen(), Screen::Quick(_))
+                }
+                _ => false,
+            }
+    }
+
+    /// How long A is held to be sure.
+    pub(super) const HOLD: Duration = Duration::from_millis(1100);
+
+    /// A held long enough: it is done.
+    pub(super) fn hold_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((act, at)) = self.console.hold.clone() else {
+            return;
+        };
+        self.console.unsettled = true;
+        if at.elapsed() >= Self::HOLD {
+            self.console.hold = None;
+            self.cue(Cue::Open);
+            self.console_do(act, window, cx);
+        }
     }
 
     /// The second action of an item (X): a game plays at once, a download is cancelled.

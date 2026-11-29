@@ -108,6 +108,54 @@ fn keyboard_shortcuts_and_console() {
 }
 
 #[test]
+fn console_power_is_held_on_a_pad() {
+    use super::console::{Act, Overlay, Power};
+    use super::gamepad::Nav;
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _home = scratch_home();
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+        console::bind_keys(cx);
+        shell::bind_keys(cx);
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.open(Some("console"));
+        lib
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |l, w, cx| {
+        l.console.pad = true;
+        l.console_overlay(Overlay::Ask(
+            "Off?".into(),
+            "Off".into(),
+            Act::Power(Power::Off),
+        ));
+        // Right to the answer that shuts down; A starts holding, letting go ends it.
+        l.nav(Nav::Right, w, cx);
+        l.console.pad = true;
+        l.nav(Nav::Accept, w, cx);
+        assert_eq!(
+            l.console.hold.as_ref().map(|(a, _)| a.clone()),
+            Some(Act::Power(Power::Off))
+        );
+        assert!(
+            matches!(l.console.overlay, Some(Overlay::Ask(..))),
+            "still asked"
+        );
+        l.nav(Nav::Release, w, cx);
+        assert!(l.console.hold.is_none());
+        // Without a pad there is nothing to hold.
+        l.console.pad = false;
+        assert!(!l.needs_hold(&Act::Power(Power::Off)));
+    });
+}
+
+#[test]
 fn console_mode_screens() {
     use super::console::{Act, Opt, Overlay, Screen};
     let _lock = super::TEST_ENV_LOCK

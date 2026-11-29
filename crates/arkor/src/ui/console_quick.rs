@@ -26,6 +26,8 @@ pub(super) struct QuickState {
     fps: u32,
     /// Gamescope limits its frames, not MangoHud.
     gamescope: bool,
+    /// Its own settings keep the computer awake while it runs.
+    awake_by_profile: bool,
     /// Opened from the desktop: console mode was turned on just for the menu, and goes off
     /// again when it closes.
     pub(super) from_desktop: bool,
@@ -94,6 +96,7 @@ impl Library {
             shown: hud.as_deref().is_some_and(quick::hud_shown),
             fps: hud.as_deref().map_or(0, quick::fps_limit),
             gamescope: quick::in_gamescope(&pids),
+            awake_by_profile: arkor_core::profile::Profile::load(&id).is_ok_and(|p| p.no_sleep),
             hud,
             pids,
             entry: entry.clone(),
@@ -213,6 +216,14 @@ impl Library {
         let q = &self.console.quick;
         Some(match o {
             Opt::HudShown => Value::Switch(q.shown),
+            Opt::KeepAwake => Value::Switch(
+                q.awake_by_profile
+                    || self
+                        .console
+                        .awake
+                        .as_ref()
+                        .is_some_and(|(e, _)| *e == q.entry),
+            ),
             Opt::FpsLimit => Value::Choice(self.fps_name(q.fps)),
             _ => return None,
         })
@@ -260,6 +271,10 @@ impl Library {
     }
 
     pub(super) fn quick_opt_toggle(&mut self, o: &Opt) -> bool {
+        if *o == Opt::KeepAwake {
+            self.quick_keep_awake();
+            return true;
+        }
         if *o != Opt::HudShown {
             return false;
         }
@@ -271,6 +286,69 @@ impl Library {
             }
         }
         true
+    }
+
+    /// Keeps the computer awake while the game runs, or no longer.
+    fn quick_keep_awake(&mut self) {
+        let entry = self.console.quick.entry.clone();
+        if self.console.quick.awake_by_profile {
+            self.status = Some(
+                self.tr(
+                    "This game's settings keep the computer awake already.",
+                    "Bu oyunun ayarları bilgisayarı zaten uyanık tutuyor.",
+                )
+                .into(),
+            );
+            return;
+        }
+        if let Some((_, mut c)) = self.console.awake.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+            return;
+        }
+        if cfg!(test) {
+            return;
+        }
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("systemd-inhibit");
+        cmd.args([
+            "--what=idle:sleep",
+            "--who=Arkor",
+            "--why=Playing a game",
+            "--mode=block",
+            "sleep",
+            "infinity",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+        // SAFETY: only an async-signal-safe syscall between fork and exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                // It must not outlive Arkor.
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+        match cmd.spawn() {
+            Ok(c) => self.console.awake = Some((entry, c)),
+            Err(e) => self.status = Some(format!("systemd-inhibit: {e}").into()),
+        }
+    }
+
+    /// The game kept awake has ended: the computer may sleep again.
+    pub(super) fn quick_awake_check(&mut self) {
+        let Some((entry, _)) = &self.console.awake else {
+            return;
+        };
+        let gone = !self
+            .running
+            .keys()
+            .any(|gid| gid.split_once(':').is_some_and(|(_, e)| e == entry));
+        if gone && let Some((_, mut c)) = self.console.awake.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 
     // ---- The screen ----
@@ -360,9 +438,21 @@ impl Library {
         if !camera.is_empty() {
             rows.push(Row::new(Kind::Pills, camera));
         }
+        // The computer's power, and keeping it awake.
+        let mut power = Vec::new();
         if self.sys_has_profiles() {
-            rows.push(opt(Opt::PowerProfile, "zap", self.tr("Power", "Güç")));
+            let label = match self.opt_value(&Opt::PowerProfile) {
+                Value::Choice(t) | Value::Text(t) if !t.is_empty() => t,
+                _ => self.tr("Power", "Güç").to_string(),
+            };
+            power.push(Item::pill(Act::Opt(Opt::PowerProfile), "zap", label, false));
         }
+        power.push(pill_opt(
+            Opt::KeepAwake,
+            "coffee",
+            self.tr("Keep awake", "Uyku engelle"),
+        ));
+        rows.push(Row::new(Kind::Pills, power));
         rows
     }
 }

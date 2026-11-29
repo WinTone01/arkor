@@ -126,6 +126,8 @@ impl Library {
         }
         self.watch_pointer(window, cx);
         self.pad_watch();
+        self.hold_step(window, cx);
+        self.quick_awake_check();
         if self.rest_moving() {
             self.console.unsettled = true;
         }
@@ -501,6 +503,10 @@ impl Library {
                 _ => "circle",
             };
             let red = matches!(it.act, Act::Stop(_));
+            // Closing the game is held to be sure: A's sign with its ring.
+            let held = this
+                .needs_hold(&it.act)
+                .then(|| hold_ring(this.console_glyph("A", f), this.hold_progress(&it.act), u));
             let color = if red {
                 pal::danger()
             } else if focused {
@@ -509,7 +515,6 @@ impl Library {
                 cpal::text()
             };
             let act = it.act.clone();
-            let _ = this;
             div()
                 .id(("quick-wide", r * 10 + c))
                 .flex_1()
@@ -531,11 +536,11 @@ impl Library {
                         d.bg(cpal::glass_hi()).border_color(cpal::glass_line())
                     }
                 })
-                .child(style::icon(
-                    icon,
-                    if h > 66. * u { 25. } else { 21. } * u,
-                    color,
-                ))
+                .child(match held {
+                    Some(ring) => ring.into_any_element(),
+                    None => style::icon(icon, if h > 66. * u { 25. } else { 21. } * u, color)
+                        .into_any_element(),
+                })
                 .child(it.label.clone())
                 .on_click(cx.listener(move |this, _, w, cx| {
                     this.console_click(false, (r, c), act.clone(), w, cx)
@@ -759,6 +764,21 @@ impl Library {
                     .child(self.console_glyph(glyph, f))
                     .child(div().text_color(cpal::text_soft()).child(text))
                     .on_click(cx.listener(move |this, _, w, cx| this.nav(nav, w, cx))),
+            );
+        }
+        // On a pad, closing the game is held.
+        if self.console.pad {
+            keys = keys.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10. * u))
+                    .child(hold_ring(self.console_glyph("A", f), 0., u))
+                    .child(
+                        div()
+                            .text_color(cpal::text_soft())
+                            .child(self.tr("Hold: close", "Basılı tut: kapat")),
+                    ),
             );
         }
         div()
@@ -4219,6 +4239,49 @@ pub(super) fn spaced(text: &str, size: f32, share: f32) -> Div {
     out
 }
 
+/// A's sign with a ring that fills while it is held to be sure (green, as in the design).
+fn hold_ring(glyph: Div, progress: f32, u: f32) -> Div {
+    let ring = gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window: &mut Window, _: &mut gpui::App| {
+            let c = bounds.center();
+            let at = |r: f32, turn: f32| {
+                let a = (turn * 360. - 90.).to_radians();
+                point(c.x + px(r * a.cos()), c.y + px(r * a.sin()))
+            };
+            let arc = |r: f32, width: f32, upto: f32, color: gpui::Hsla, window: &mut Window| {
+                let mut p = gpui::PathBuilder::stroke(px(width));
+                p.move_to(at(r, 0.));
+                if upto >= 0.999 {
+                    p.arc_to(point(px(r), px(r)), px(0.), false, true, at(r, 0.5));
+                    p.arc_to(point(px(r), px(r)), px(0.), false, true, at(r, 0.));
+                } else {
+                    p.arc_to(point(px(r), px(r)), px(0.), upto > 0.5, true, at(r, upto));
+                }
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            arc(15.5 * u, u, 1., gpui::rgb(0x2e2e2e).into(), window);
+            if progress > 0.01 {
+                arc(
+                    14. * u,
+                    2. * u,
+                    progress.min(1.),
+                    gpui::rgb(0x63be38).into(),
+                    window,
+                );
+            }
+        },
+    );
+    div()
+        .relative()
+        .size(px(32. * u))
+        .flex_none()
+        .child(glyph)
+        .child(ring.absolute().inset_0().size_full())
+}
+
 /// The day of the week, in the language's words.
 fn weekday(tr: bool) -> &'static str {
     // SAFETY: localtime_r fills the zeroed struct from a valid time.
@@ -4255,6 +4318,14 @@ fn updates_start(rows: &[Row]) -> Option<usize> {
 }
 
 impl Library {
+    /// How far A is held for `act` (0 when it is not).
+    fn hold_progress(&self, act: &Act) -> f32 {
+        match &self.console.hold {
+            Some((a, at)) if a == act => at.elapsed().as_secs_f32() / Library::HOLD.as_secs_f32(),
+            _ => 0.,
+        }
+    }
+
     /// The menu: the time, the computer's power as three large buttons, then its lines.
     fn menu_sheet(
         &mut self,
@@ -4477,6 +4548,16 @@ impl Library {
             )),
             _ => None,
         };
+        let held = self.needs_hold(yes);
+        let how = held.then(|| match yes {
+            Act::Power(Power::Restart) => self.tr(
+                "Hold A to restart",
+                "Yeniden başlatmak için A tuşunu basılı tut",
+            ),
+            _ => self.tr("Hold A to shut down", "Kapatmak için A tuşunu basılı tut"),
+        });
+        let mut ring =
+            held.then(|| hold_ring(self.console_glyph("A", f), self.hold_progress(yes), u));
         let sign = if danger {
             pal::danger()
         } else {
@@ -4521,6 +4602,8 @@ impl Library {
                         (true, false) => cpal::on_focus(),
                         (false, false) => cpal::text(),
                     })
+                    .gap(px(12. * u))
+                    .children(if is_yes { ring.take() } else { None })
                     .child(item.label.clone())
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.console_click(true, (0, c), act.clone(), w, cx)
@@ -4582,7 +4665,13 @@ impl Library {
                             .text_center()
                             .child(n)
                     }))
-                    .child(buttons),
+                    .child(buttons)
+                    .children(how.map(|h| {
+                        div()
+                            .text_size(px(16. * u))
+                            .text_color(cpal::text().opacity(0.4))
+                            .child(h)
+                    })),
             )
             .into_any_element()
     }

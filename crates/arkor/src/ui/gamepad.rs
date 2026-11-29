@@ -30,6 +30,8 @@ pub enum Nav {
     Menu,
     /// The middle button: console mode.
     Toggle,
+    /// A was let go (what is held to be sure ends early).
+    Release,
 }
 
 impl Nav {
@@ -347,6 +349,9 @@ pub(super) fn start() -> Option<async_channel::Receiver<Nav>> {
                         EventType::ButtonReleased(b, _) => {
                             if let Some(nav) = button(b) {
                                 held.release(id, nav);
+                                if nav == Nav::Accept {
+                                    out.push(Nav::Release);
+                                }
                             }
                         }
                         EventType::AxisChanged(
