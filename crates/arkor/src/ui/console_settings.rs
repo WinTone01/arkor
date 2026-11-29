@@ -1266,6 +1266,101 @@ impl Library {
         }
     }
 
+    /// What a category of Arkor's settings is about, under its title.
+    pub(super) fn app_cat_help(&self, c: AppCat) -> &'static str {
+        let t = |en, tr| self.tr(en, tr);
+        match c {
+            AppCat::Arkor => t(
+                "Arkor's version and its updates.",
+                "Arkor'un sürümü ve güncellemeleri.",
+            ),
+            AppCat::General => t(
+                "The language, and how Arkor starts.",
+                "Dil ve Arkor'un nasıl başladığı.",
+            ),
+            AppCat::Network => t(
+                "Wi-Fi and wired connections.",
+                "Wi-Fi ve kablolu bağlantılar.",
+            ),
+            AppCat::Bluetooth => t(
+                "Headphones, gamepads and other devices.",
+                "Kulaklıklar, kollar ve diğer cihazlar.",
+            ),
+            AppCat::Controllers => t(
+                "The gamepads that are connected, and their buttons.",
+                "Bağlı kollar ve tuşları.",
+            ),
+            AppCat::Sound => t(
+                "How loud, and which output plays.",
+                "Ses seviyesi ve hangi çıkışın çalacağı.",
+            ),
+            AppCat::Display => t(
+                "Resolution, refresh rate and scale.",
+                "Çözünürlük, yenileme hızı ve ölçek.",
+            ),
+            AppCat::Power => t(
+                "How the computer uses its power.",
+                "Bilgisayarın gücü nasıl kullandığı.",
+            ),
+            AppCat::Looks => t(
+                "Theme, accent colour, motion and console sounds.",
+                "Tema, vurgu rengi, hareket ve konsol sesleri.",
+            ),
+            AppCat::Games => t(
+                "Where games go, and what all of them share.",
+                "Oyunların nereye kurulacağı ve hepsinin ortak ayarları.",
+            ),
+            AppCat::Emulators => t(
+                "Emulators and the BIOS folder.",
+                "Emülatörler ve BIOS klasörü.",
+            ),
+            AppCat::Stores => t(
+                "Your accounts of Steam, Epic Games, GOG and Amazon.",
+                "Steam, Epic Games, GOG ve Amazon hesapların.",
+            ),
+            AppCat::Proton => t(
+                "The Proton and Wine versions that run Windows games.",
+                "Windows oyunlarını çalıştıran Proton ve Wine sürümleri.",
+            ),
+            AppCat::Tools => t(
+                "The programs Arkor's features need.",
+                "Arkor'un özelliklerinin ihtiyaç duyduğu programlar.",
+            ),
+            AppCat::System => t("This computer and its disks.", "Bu bilgisayar ve diskleri."),
+        }
+    }
+
+    /// What a category of a game's settings is about, under its title.
+    pub(super) fn game_cat_help(&self, c: GameCat) -> &'static str {
+        let t = |en, tr| self.tr(en, tr);
+        match c {
+            GameCat::Smooth => t(
+                "Higher FPS, smoother motion, less delay.",
+                "Daha yüksek FPS, daha yumuşak hareket, daha az gecikme.",
+            ),
+            GameCat::Picture => t(
+                "Sharpness, colours and how the picture fills the screen.",
+                "Keskinlik, renkler ve görüntünün ekranı nasıl doldurduğu.",
+            ),
+            GameCat::Overlay => t(
+                "FPS and the computer's measures over the game.",
+                "Oyunun üstünde FPS ve bilgisayarın ölçümleri.",
+            ),
+            GameCat::Compatibility => t(
+                "Proton and the fixes Windows games may need.",
+                "Proton ve Windows oyunlarının ihtiyaç duyabileceği düzeltmeler.",
+            ),
+            GameCat::Starting => t(
+                "Launch options, and commands to run before and after it.",
+                "Başlatma seçenekleri, öncesinde ve sonrasında çalışacak komutlar.",
+            ),
+            GameCat::Game => t(
+                "Its category, and whether the library shows it.",
+                "Kategorisi ve kütüphanede görünüp görünmediği.",
+            ),
+        }
+    }
+
     /// Arkor's settings: its categories.
     pub(super) fn setting_rows(&self) -> Vec<Row> {
         let mut rows: Vec<Row> = AppCat::ALL
@@ -1344,6 +1439,8 @@ impl Library {
                 ),
             ],
             AppCat::Looks => vec![
+                // The accent first: a card of colours over the other lines.
+                line(Opt::Accent, "palette", t("Accent colour", "Vurgu rengi")),
                 line(Opt::Theme, "moon", t("Theme", "Tema")),
                 {
                     let mut row = line(
@@ -1358,7 +1455,6 @@ impl Library {
                     .into();
                     row
                 },
-                line(Opt::Accent, "palette", t("Accent colour", "Vurgu rengi")),
                 line(Opt::Motion, "zap", t("Reduce motion", "Hareketi azalt")),
                 line(Opt::Sounds, "bell", t("Sounds", "Sesler")),
                 line(

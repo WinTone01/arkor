@@ -2410,6 +2410,10 @@ impl Library {
                 Screen::Settings,
                 Screen::SettingsCat(super::console_settings::AppCat::General),
             ],
+            Some("looks") => vec![
+                Screen::Settings,
+                Screen::SettingsCat(super::console_settings::AppCat::Looks),
+            ],
             Some("games") => vec![
                 Screen::Settings,
                 Screen::SettingsCat(super::console_settings::AppCat::Games),

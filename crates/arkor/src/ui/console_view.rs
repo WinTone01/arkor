@@ -1331,9 +1331,15 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let u = f.u;
-        // The rows begin a little higher than they show: what glows is not cut off.
-        let above = 44. * u;
-        let view_h = (f.vh - top - 78. * u).max(100.);
+        // The rows begin a little higher than they show: what glows is not cut off. The
+        // settings' categories stay inside their panel.
+        let list = self.side_kind() == Side::List;
+        let above = if list { 0. } else { 44. * u };
+        let view_h = if list {
+            (f.vh - 134. * u - top).max(100.)
+        } else {
+            (f.vh - top - 78. * u).max(100.)
+        };
         if rows.is_empty() {
             let text = match self.console.screen() {
                 Screen::Downloads => self.tr("Nothing is downloading", "Şu an bir şey inmiyor"),
@@ -1377,13 +1383,13 @@ impl Library {
                 };
             }
             ys.push(y);
-            y += f.row_height(r, cols);
+            y += self.row_h(r, f, cols);
         }
         let total = y + 20. * u;
         let mut focus = self.console.focus();
         let row = focus.row.min(rows.len() - 1);
         // A shelf comes to the top; everything else is kept around the middle.
-        let h = f.row_height(&rows[row], cols);
+        let h = self.row_h(&rows[row], f, cols);
         let target = match rows[row].kind {
             _ if f.rail || self.game_glass() => 0.,
             Kind::Shelf => ys[row],
@@ -1421,12 +1427,12 @@ impl Library {
             .left_0()
             .right_0()
             .top(px(top - above))
-            // On under the footer, which fades it out.
-            .h(px(view_h + above + 78. * u))
+            // On under the footer.
+            .h(px(view_h + above + if list { 0. } else { 78. * u }))
             .overflow_hidden();
         for (ix, r) in rows.iter().enumerate() {
             let ry = ys[ix] - focus.scroll;
-            let rh = f.row_height(r, cols);
+            let rh = self.row_h(r, f, cols);
             // A little more than what is in view, for what grows over its edge.
             if ry > view_h + 78. * u {
                 continue;
@@ -1456,8 +1462,13 @@ impl Library {
             };
             let glows: Vec<f32> = (0..r.items.len()).map(glow).collect();
             let shelf = focus.shelves.get(&ix).copied().unwrap_or(0.);
+            // Lines of the settings stand together in groups.
+            let line = |i: usize| rows.get(i).filter(|r| r.kind == Kind::Line);
+            let alone = |r: &Row| r.items.first().is_some_and(is_accent);
+            let first = ix == 0 || r.title.is_some() || alone(r) || line(ix - 1).is_none_or(alone);
+            let last = line(ix + 1).is_none_or(|n| n.title.is_some() || alone(n)) || alone(r);
             out = out.child(
-                self.console_row(r, ix, (ry + above, rh), shelf, &glows, f, cx)
+                self.console_row(r, ix, (ry + above, rh), shelf, &glows, (first, last), f, cx)
                     .opacity(fade),
             );
         }
@@ -1494,12 +1505,38 @@ impl Library {
         (y, h): (f32, f32),
         shelf: f32,
         glows: &[f32],
+        (first, last): (bool, bool),
         f: Frame,
         cx: &mut Context<Self>,
     ) -> Div {
         let u = f.u;
         let mut out = div().absolute().left_0().w(px(f.vw)).top(px(y)).h(px(h));
         let mut top = 0.;
+        // Settings in two columns: the categories in a narrow one at the left, a
+        // category's settings in the wide one at the right.
+        let side = self.side_kind();
+        let (line_x, line_w) = match side {
+            Side::List => (f.margin + 14. * u, 412. * u),
+            Side::Inside => (f.margin + 500. * u, f.width - 500. * u),
+            Side::None => (f.margin, (1240. * u).min(f.width)),
+        };
+        // A group's title over the right column.
+        if side == Side::Inside
+            && row.kind == Kind::Line
+            && let Some(title) = &row.title
+        {
+            out = out.child(
+                div()
+                    .absolute()
+                    .left(px(line_x + 4. * u))
+                    .top(px(22. * u))
+                    .text_size(px(20. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cpal::muted())
+                    .child(title.clone()),
+            );
+            top = 64. * u;
+        }
         // A game's quick switches: a quiet row of small buttons under a line.
         if is_quick(row) {
             return out.child(self.quick_chips(row, ix, glows, f, cx));
@@ -1508,7 +1545,7 @@ impl Library {
         if is_login(row) {
             return out.child(self.login_notice(row, ix, glows, f, cx));
         }
-        if let Some(title) = &row.title {
+        if let Some(title) = row.title.as_ref().filter(|_| top == 0.) {
             out = out.child(
                 div()
                     .absolute()
@@ -1616,21 +1653,28 @@ impl Library {
             }
             Kind::Line => {
                 if let Some(item) = row.items.first() {
-                    // Settings in two columns: the categories in a narrow one at the left,
-                    // a category's settings in the wide one at the right.
-                    let (x, w) = match self.side_kind() {
-                        Side::List => (f.margin, 440. * u),
-                        Side::Inside => (f.margin + 500. * u, f.width - 500. * u),
-                        Side::None => (f.margin, (1240. * u).min(f.width)),
+                    let (style_, line_h) = match side {
+                        Side::List => (LineStyle::Rail, 56. * u),
+                        Side::Inside => (LineStyle::Group(first, last), h - top),
+                        Side::None => (LineStyle::Card, h - top - 12. * u),
+                    };
+                    let line = if side == Side::Inside && is_accent(item) {
+                        self.accent_card(item, ix, glows[0], f, cx)
+                    } else {
+                        self.console_line_as(item, ("line", ix), glows[0], style_, f, cx)
                     };
                     out = out.child(
                         div()
                             .absolute()
-                            .left(px(x))
+                            .left(px(line_x))
                             .top(px(top))
-                            .w(px(w))
-                            .h(px(h - top - 12. * u))
-                            .child(self.console_line(item, ("line", ix), glows[0], f, cx)),
+                            .w(px(line_w))
+                            .h(px(if is_accent(item) && side == Side::Inside {
+                                170. * u
+                            } else {
+                                line_h
+                            }))
+                            .child(line),
                     );
                 }
             }
@@ -2252,11 +2296,25 @@ impl Library {
         f: Frame,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.console_line_as(item, id, glow, LineStyle::Card, f, cx)
+    }
+
+    fn console_line_as(
+        &mut self,
+        item: &Item,
+        id: (&'static str, usize),
+        glow: f32,
+        style_: LineStyle,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let u = f.u;
         let Look::Line { icon, value, art } = &item.look else {
             return div().into_any_element();
         };
         let focused = glow > 0.5;
+        let rail = style_ == LineStyle::Rail;
+        let grouped = matches!(style_, LineStyle::Group(..));
         let (fg, soft) = if focused {
             (cpal::on_focus(), cpal::on_focus().opacity(0.65))
         } else {
@@ -2289,12 +2347,17 @@ impl Library {
         });
         let value = match value {
             Value::None => None,
+            Value::Text(t) if t.is_empty() => None,
+            // A game's categories: how many are on, on a small label.
+            Value::Text(t) if rail && matches!(self.console.screen(), Screen::GameSettings(_)) => {
+                Some(on_badge(t.clone(), focused, u).into_any_element())
+            }
             Value::Text(t) => Some(
                 div()
                     .flex_none()
                     .max_w(px(620. * u))
                     .truncate()
-                    .text_size(px(22. * u))
+                    .text_size(px(if rail { 18. } else { 22. } * u))
                     .text_color(soft)
                     .child(t.clone())
                     .into_any_element(),
@@ -2306,13 +2369,13 @@ impl Library {
                     .items_center()
                     .gap(px(10. * u))
                     .text_size(px(22. * u))
-                    .text_color(if focused { fg } else { soft })
-                    .when(focused, |d| {
-                        d.child(style::icon("chevron-left", 22. * u, soft))
+                    .text_color(if focused { fg } else { cpal::text() })
+                    .when(focused || grouped, |d| {
+                        d.child(style::icon("chevron-left", 20. * u, soft))
                     })
                     .child(div().max_w(px(520. * u)).truncate().child(t.clone()))
-                    .when(focused, |d| {
-                        d.child(style::icon("chevron-right", 22. * u, soft))
+                    .when(focused || grouped, |d| {
+                        d.child(style::icon("chevron-right", 20. * u, soft))
                     })
                     .into_any_element(),
             ),
@@ -2351,37 +2414,88 @@ impl Library {
         let act = item.act.clone();
         let over = id.0.starts_with("over");
         let (row, col) = (id.1 % LINE_COL, id.1 / LINE_COL);
+        // Sizes: a card, a line of a group, a category at the left.
+        let (pad, gap, icon_size, label_size, sub_size) = match style_ {
+            LineStyle::Card => (24., 22., 28., 25., 19.),
+            LineStyle::Group(..) => (32., 18., 24., 22., 17.),
+            LineStyle::Rail => (18., 16., 22., 22., 17.),
+        };
+        let icon_color = if rail && !focused {
+            cpal::muted()
+        } else {
+            soft
+        };
         div()
             .id(id)
             .relative()
             .size_full()
-            .px(px(24. * u))
+            .px(px(pad * u))
             .flex()
             .items_center()
-            .gap(px(22. * u))
-            .rounded(px((f.corners + 8.) * u))
+            .gap(px(gap * u))
             .overflow_hidden()
             .cursor_pointer()
-            .map(|d| {
-                if focused {
-                    d.bg(cpal::focus()).shadow(vec![BoxShadow {
-                        color: cpal::focus().opacity(0.18),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(36. * u),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                } else {
-                    d.bg(cpal::glass())
-                        .border_1()
-                        .border_color(cpal::glass_line())
-                        .hover(|h| h.bg(cpal::glass_hi()))
+            .map(|d| match style_ {
+                LineStyle::Card => {
+                    let d = d.rounded(px((f.corners + 8.) * u));
+                    if focused {
+                        d.bg(cpal::focus()).shadow(vec![BoxShadow {
+                            color: cpal::focus().opacity(0.18),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(36. * u),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                    } else {
+                        d.bg(cpal::glass())
+                            .border_1()
+                            .border_color(cpal::glass_line())
+                            .hover(|h| h.bg(cpal::glass_hi()))
+                    }
+                }
+                // One part of a rounded group: its ends are round, a hairline between.
+                LineStyle::Group(first, last) => {
+                    let r = px(28. * u);
+                    let d = d.border_l_1().border_r_1().border_color(cpal::glass_line());
+                    let d = if first {
+                        d.rounded_t(r).border_t_1()
+                    } else {
+                        d
+                    };
+                    let d = if last { d.rounded_b(r).border_b_1() } else { d };
+                    if focused {
+                        d.bg(cpal::focus())
+                    } else {
+                        d.bg(cpal::glass()).hover(|h| h.bg(cpal::glass_hi()))
+                    }
+                }
+                LineStyle::Rail => {
+                    let d = d.rounded(px(18. * u));
+                    if focused {
+                        d.bg(cpal::focus())
+                    } else {
+                        d.hover(|h| h.bg(cpal::glass()))
+                    }
                 }
             })
+            .when(
+                matches!(style_, LineStyle::Group(_, false)) && !focused,
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .left(px(32. * u))
+                            .right(px(32. * u))
+                            .bottom_0()
+                            .h(px(1.))
+                            .bg(cpal::glass_line()),
+                    )
+                },
+            )
             .child(match picture {
                 Some(p) => p,
                 None if *icon == "loader-circle" => super::loader::spinner(34. * u, f.still),
-                None => style::icon(icon, 28. * u, soft).into_any_element(),
+                None => style::icon(icon, icon_size * u, icon_color).into_any_element(),
             })
             .child(
                 div()
@@ -2389,19 +2503,28 @@ impl Library {
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .gap(px(2. * u))
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(25. * u))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(fg)
+                            .text_size(px(label_size * u))
+                            .font_weight(if rail && focused {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(if rail && !focused {
+                                cpal::text_soft()
+                            } else {
+                                fg
+                            })
                             .child(item.label.clone()),
                     )
                     .when(!item.sub.is_empty(), |d| {
                         d.child(
                             div()
                                 .truncate()
-                                .text_size(px(19. * u))
+                                .text_size(px(sub_size * u))
                                 .text_color(soft)
                                 .child(item.sub.clone()),
                         )
@@ -3163,10 +3286,12 @@ impl Library {
 
     /// Where the rows of a two-column settings screen begin (at 1080p).
     fn side_top(&self) -> Option<f32> {
+        // The rows begin 12 points lower (see `console_body`).
         match self.console.screen() {
-            Screen::Settings => Some(150.),
-            Screen::SettingsCat(_) | Screen::GameSettings(_) => Some(240.),
-            Screen::GameCat(..) => Some(310.),
+            Screen::Settings => Some(142.),
+            Screen::GameSettings(_) => Some(234.),
+            Screen::SettingsCat(_) => Some(249.),
+            Screen::GameCat(..) => Some(324.),
             _ => None,
         }
     }
@@ -3202,13 +3327,24 @@ impl Library {
             ),
         };
         div()
-            .h(px(72. * u))
-            .px(px(28. * u))
+            .relative()
+            .h(px(80. * u))
+            .px(px(32. * u))
             .flex()
             .items_center()
             .gap(px(18. * u))
-            .when(!last, |d| d.border_b_1().border_color(cpal::glass_line()))
-            .child(style::icon(icon, 22. * u, cpal::text_soft()))
+            .when(!last, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(32. * u))
+                        .right(px(32. * u))
+                        .bottom_0()
+                        .h(px(1.))
+                        .bg(cpal::glass_line()),
+                )
+            })
+            .child(style::icon(icon, 24. * u, cpal::text_soft()))
             .child(
                 div()
                     .flex_1()
@@ -3262,11 +3398,10 @@ impl Library {
                             .flex()
                             .flex_col()
                             .child(
-                                div()
+                                spaced(&name, 15. * u, 0.12)
                                     .text_size(px(15. * u))
                                     .font_weight(FontWeight::BOLD)
-                                    .text_color(cpal::muted())
-                                    .child(name),
+                                    .text_color(cpal::muted()),
                             )
                             .child(
                                 div()
@@ -3281,46 +3416,89 @@ impl Library {
         let right_w = f.width - 500. * u;
         let head_top = if game.is_some() { 228. } else { 140. } * u;
         let head_size = if game.is_some() { 40. } else { 48. } * u;
+        let panel_top = if game.is_some() { 232. } else { 140. } * u;
+        let panel_h = (f.vh - 120. * u - panel_top).max(200. * u);
+        // A category's title, and under it what it is about.
+        let head = |title: String, help: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8. * u))
+                .child(
+                    div()
+                        .text_size(px(head_size))
+                        .line_height(relative(1.2))
+                        .font_weight(FontWeight::BOLD)
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(22. * u))
+                        .text_color(cpal::muted())
+                        .truncate()
+                        .child(help),
+                )
+        };
+        // The categories' glass panel at the left.
+        let panel = || {
+            div()
+                .absolute()
+                .left(px(f.margin))
+                .top(px(panel_top))
+                .w(px(440. * u))
+                .rounded(px(32. * u))
+                .bg(cpal::glass())
+                .border_1()
+                .border_color(cpal::glass_line())
+        };
         match side {
             Side::Inside => {
                 // The categories, the open one lit.
-                let (cats, title) = match &screen {
-                    Screen::SettingsCat(c) => {
-                        (self.setting_rows(), self.app_cat_title(*c).1.to_string())
-                    }
+                let (cats, title, help) = match &screen {
+                    Screen::SettingsCat(c) => (
+                        self.setting_rows(),
+                        self.app_cat_title(*c).1.to_string(),
+                        self.app_cat_help(*c),
+                    ),
                     Screen::GameCat(id, c) => (
                         self.game_setting_rows(id),
                         self.game_cat_title(*c).1.to_string(),
+                        self.game_cat_help(*c),
                     ),
-                    _ => (Vec::new(), String::new()),
+                    _ => (Vec::new(), String::new(), ""),
                 };
                 let open = Act::Screen(screen.clone());
-                let mut rail = div()
-                    .w(px(440. * u))
-                    .p(px(14. * u))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4. * u))
-                    .rounded(px(32. * u))
-                    .bg(cpal::glass())
-                    .border_1()
-                    .border_color(cpal::glass_line());
-                for r in cats.iter().take(15) {
+                // The open one is always in sight.
+                let at = cats
+                    .iter()
+                    .position(|r| r.items.first().is_some_and(|i| i.act == open))
+                    .unwrap_or(0);
+                let fits = ((panel_h - 28. * u) / (60. * u)).floor().max(1.) as usize;
+                let shift = (at + 1).saturating_sub(fits) as f32 * 60. * u;
+                let mut rail = div().mt(px(-shift)).flex().flex_col().gap(px(4. * u));
+                for r in &cats {
                     let Some(i) = r.items.first() else { continue };
-                    let icon = match &i.look {
-                        Look::Line { icon, .. } => *icon,
-                        _ => "circle",
+                    let (icon, value) = match &i.look {
+                        Look::Line { icon, value, .. } => (*icon, value.clone()),
+                        _ => ("circle", Value::None),
                     };
                     let on = i.act == open;
+                    let badge = match value {
+                        Value::Text(t) if game.is_some() && !t.is_empty() => Some(t),
+                        _ => None,
+                    };
                     rail = rail.child(
                         div()
-                            .h(px(52. * u))
-                            .px(px(18. * u))
+                            .flex_none()
+                            .h(px(56. * u))
+                            .pl(px(18. * u))
+                            .pr(px(14. * u))
                             .flex()
                             .items_center()
                             .gap(px(16. * u))
                             .rounded(px(18. * u))
-                            .text_size(px(21. * u))
+                            .text_size(px(22. * u))
                             .font_weight(if on {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -3333,16 +3511,16 @@ impl Library {
                                 22. * u,
                                 if on { cpal::text() } else { cpal::muted() },
                             ))
-                            .child(div().truncate().child(i.label.clone())),
+                            .child(div().flex_1().min_w_0().truncate().child(i.label.clone()))
+                            .children(badge.map(|t| on_badge(t, false, u))),
                     );
                 }
-                let rail_top = if game.is_some() { 232. } else { 150. } * u;
                 out = out
                     .child(
-                        div()
-                            .absolute()
-                            .left(px(f.margin))
-                            .top(px(rail_top))
+                        panel()
+                            .h(px(panel_h))
+                            .overflow_hidden()
+                            .p(px(14. * u))
                             .child(rail),
                     )
                     .child(
@@ -3351,28 +3529,31 @@ impl Library {
                             .left(px(right))
                             .top(px(head_top))
                             .w(px(right_w))
-                            .truncate()
-                            .text_size(px(head_size))
-                            .font_weight(FontWeight::BOLD)
-                            .child(title),
+                            .child(head(title, help)),
                     );
             }
             Side::List => {
+                // The categories' panel; they are drawn in it as the screen's rows.
+                out = out.child(panel().h(px(panel_h)));
                 // A look at the focused category's settings.
                 let peek = match item.as_ref().map(|i| &i.act) {
-                    Some(Act::Screen(Screen::SettingsCat(c))) => {
-                        Some((self.app_cat_title(*c).1.to_string(), self.app_cat_rows(*c)))
-                    }
+                    Some(Act::Screen(Screen::SettingsCat(c))) => Some((
+                        self.app_cat_title(*c).1.to_string(),
+                        self.app_cat_help(*c),
+                        self.app_cat_rows(*c),
+                    )),
                     Some(Act::Screen(Screen::GameCat(_, c))) => Some((
                         self.game_cat_title(*c).1.to_string(),
+                        self.game_cat_help(*c),
                         self.game_cat_rows(*c),
                     )),
                     _ => None,
                 };
-                if let Some((title, rows)) = peek {
+                if let Some((title, help, rows)) = peek {
                     let lines: Vec<&Item> = rows
                         .iter()
                         .filter_map(|r| r.items.first())
+                        .filter(|i| !is_accent(i))
                         .take(7)
                         .collect();
                     let n = lines.len();
@@ -3393,16 +3574,12 @@ impl Library {
                             .absolute()
                             .left(px(right))
                             .top(px(head_top))
+                            .w(px(right_w))
                             .flex()
                             .flex_col()
-                            .gap(px(24. * u))
+                            .gap(px(28. * u))
                             .opacity(0.85)
-                            .child(
-                                div()
-                                    .text_size(px(head_size))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(title),
-                            )
+                            .child(head(title, help))
                             .when(n > 0, |d| d.child(group)),
                     );
                 }
@@ -3411,6 +3588,38 @@ impl Library {
         }
         Some(out)
     }
+}
+
+/// How a line is drawn: a card of its own, one part of a group of lines (is it the first,
+/// the last?), or a category in the left column of the settings.
+#[derive(Clone, Copy, PartialEq)]
+enum LineStyle {
+    Card,
+    Group(bool, bool),
+    Rail,
+}
+
+/// How many settings are on, on a small label of the accent colour.
+fn on_badge(text: String, focused: bool, u: f32) -> Div {
+    div()
+        .flex_none()
+        .px(px(8. * u))
+        .py(px(2. * u))
+        .rounded_full()
+        .bg(if focused {
+            pal::accent()
+        } else {
+            pal::accent().opacity(0.35)
+        })
+        .text_size(px(14. * u))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(gpui::white())
+        .child(text)
+}
+
+/// The line of the accent colour (a card of colours in the settings).
+fn is_accent(i: &Item) -> bool {
+    matches!(i.act, Act::Opt(super::console::Opt::Accent))
 }
 
 /// A row of the stores one is not logged in to.
@@ -3444,6 +3653,114 @@ pub(super) fn spaced(text: &str, size: f32, share: f32) -> Div {
 }
 
 impl Library {
+    /// How tall a row is: the settings' lines are packed into groups.
+    fn row_h(&self, r: &Row, f: Frame, cols: usize) -> f32 {
+        let u = f.u;
+        match self.side_kind() {
+            Side::List if r.kind == Kind::Line => 60. * u,
+            Side::Inside if r.kind == Kind::Line => {
+                let head = if r.title.is_some() { 64. } else { 0. };
+                let body = match r.items.first() {
+                    Some(i) if is_accent(i) => 198.,
+                    Some(i) if !i.sub.is_empty() => 96.,
+                    _ => 80.,
+                };
+                (head + body) * u
+            }
+            _ => f.row_height(r, cols),
+        }
+    }
+
+    /// The accent colour as a card of colours: left and right (or a click) choose.
+    fn accent_card(
+        &mut self,
+        item: &Item,
+        ix: usize,
+        glow: f32,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let focused = glow > 0.5;
+        let now = self.global.appearance.accent.unwrap_or(pal::DEFAULT_ACCENT);
+        let name = pal::ACCENTS
+            .iter()
+            .find(|(c, _, _)| *c == now)
+            .map(|(_, en, tr)| self.tr(en, tr))
+            .unwrap_or("");
+        let mut swatches = div().flex().items_center().gap(px(20. * u));
+        for (n, (c, _, _)) in pal::ACCENTS.iter().enumerate() {
+            let pick = Act::Pick(super::console::Opt::Accent, format!("{c:06x}"));
+            swatches = swatches.child(
+                div()
+                    .id(("console-swatch", n))
+                    .size(px(56. * u))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(*c == now, |d| {
+                        d.border(px(3. * u)).border_color(cpal::focus())
+                    })
+                    .child(
+                        div()
+                            .size(px(if *c == now { 40. } else { 44. } * u))
+                            .rounded_full()
+                            .bg(gpui::rgb(*c)),
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.console_click(false, (ix, 0), pick.clone(), w, cx)
+                    })),
+            );
+        }
+        let icon = match &item.look {
+            Look::Line { icon, .. } => *icon,
+            _ => "palette",
+        };
+        div()
+            .id(("console-accent", ix))
+            .size_full()
+            .px(px(32. * u))
+            .py(px(28. * u))
+            .flex()
+            .flex_col()
+            .gap(px(20. * u))
+            .rounded(px(28. * u))
+            .map(|d| {
+                if focused {
+                    d.bg(cpal::glass_hi())
+                        .border(px(3. * u))
+                        .border_color(cpal::focus())
+                } else {
+                    d.bg(cpal::glass())
+                        .border_1()
+                        .border_color(cpal::glass_line())
+                }
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14. * u))
+                    .child(style::icon(icon, 24. * u, cpal::text_soft()))
+                    .child(
+                        div()
+                            .text_size(px(26. * u))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(22. * u))
+                            .text_color(cpal::muted())
+                            .child(format!("· {name}")),
+                    ),
+            )
+            .child(swatches)
+            .into_any_element()
+    }
+
     /// The library and the stores: a toolbar over a grid of covers.
     fn toolbar_screen(&self) -> bool {
         matches!(self.console.screen(), Screen::Library | Screen::Stores)
