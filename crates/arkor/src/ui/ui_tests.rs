@@ -164,8 +164,19 @@ fn console_mode_screens() {
     assert!(view.read_with(cx, |l, _| l.profile.no_sleep), "keep awake");
     let id: GameId = "local:test-game".parse().unwrap();
     assert!(Profile::load(&id).unwrap().no_sleep);
-    // The Proton choice opens as a list and closes with Esc.
-    cx.simulate_keystrokes("up up up up up up up up down enter");
+    // The "…" button (the last of the top row) opens a list that closes with Esc.
+    let more = view.read_with(cx, |l, _| {
+        l.console_rows()[0]
+            .items
+            .iter()
+            .position(|i| matches!(i.act, Act::GameMore(_)))
+            .unwrap()
+    });
+    cx.simulate_keystrokes("up up up up up up up up");
+    for _ in 0..more {
+        cx.simulate_keystrokes("right");
+    }
+    cx.simulate_keystrokes("enter");
     assert!(matches!(overlay(cx), Some(Overlay::Pick(..))));
     cx.simulate_keystrokes("escape");
     assert_eq!(overlay(cx), None);
@@ -215,7 +226,8 @@ fn console_mode_screens() {
     // The menu; shutting down asks first and Esc answers no.
     cx.simulate_keystrokes("f10");
     assert_eq!(overlay(cx), Some(Overlay::Menu));
-    cx.simulate_keystrokes("down down down down enter");
+    // The power buttons are above "Go on".
+    cx.simulate_keystrokes("up enter");
     assert!(matches!(overlay(cx), Some(Overlay::Ask(..))));
     cx.simulate_keystrokes("enter");
     assert_eq!(overlay(cx), None, "the first answer is Cancel");

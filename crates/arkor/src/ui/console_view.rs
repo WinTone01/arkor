@@ -145,8 +145,8 @@ impl Library {
             vw,
             vh,
             u,
-            margin: 88. * u,
-            width: vw - 176. * u,
+            margin: 96. * u,
+            width: vw - 192. * u,
             ease: if still { 1. } else { 1. - (-dt * 13.).exp() },
             still,
             scale: self.console_theme().cover_scale as f32 / 100.,
@@ -168,6 +168,7 @@ impl Library {
             self.console_look_drives(cx);
         }
         self.console_note(cx);
+        self.console_want_size(cx);
         let rows = self.console_rows();
         // Never lost: what had the focus may be gone.
         self.console_focus(&rows).step(&rows, 0, 0);
@@ -203,7 +204,7 @@ impl Library {
         let spot = self.spotlight(&item, f);
         // The glass home's rail sits right under the top bar; its buttons come under the
         // large title (see `console_body`).
-        let top = if f.rail {
+        let top = if f.rail || self.game_glass() {
             96. * u
         } else if let Some(t) = self.side_top() {
             t * u
@@ -765,40 +766,13 @@ impl Library {
                 Size::Blur => (f.vh, 0.55),
                 _ => (f.vh, 1.),
             };
-            // No wide picture: the cover stands at the right like a poster, its colours
-            // softly filling the room around it.
+            // No wide picture: the cover's colours, softened, fill the room.
             if b.size == Size::Cover {
-                let ph = f.vh * 0.6;
-                let pw = ph / 1.5;
                 return div()
                     .absolute()
                     .inset_0()
-                    .opacity((opacity * strength).max(0.001))
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .opacity(0.35)
-                            .child(cover_art::backdrop(b.path.clone(), Size::Blur, 0.).size_full()),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(f.vh * 0.1))
-                            .right(px(f.margin))
-                            .w(px(pw))
-                            .h(px(ph))
-                            .opacity(0.9)
-                            .rounded(px(22. * f.u))
-                            .shadow(vec![BoxShadow {
-                                color: gpui::black().opacity(0.6),
-                                offset: point(px(0.), px(30. * f.u)),
-                                blur_radius: px(90. * f.u),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }])
-                            .child(cover_art::cover(b.path.clone(), 22. * f.u, false).size_full()),
-                    );
+                    .opacity((opacity * strength * 0.9).max(0.001))
+                    .child(cover_art::backdrop(b.path.clone(), Size::Blur, 0.).size_full());
             }
             div()
                 .absolute()
@@ -900,17 +874,11 @@ impl Library {
                     .text_color(if on { cpal::text() } else { cpal::muted() })
                     .when(!on, |d| d.hover(|h| h.text_color(cpal::text_soft())))
                     .child(label)
-                    .child(
-                        div()
-                            .w(px(28. * u))
-                            .h(px(3. * u))
-                            .rounded_full()
-                            .bg(if on {
-                                cpal::text()
-                            } else {
-                                gpui::transparent_black()
-                            }),
-                    )
+                    .child(div().w(px(28. * u)).h(px(3. * u)).rounded_full().bg(if on {
+                        cpal::text()
+                    } else {
+                        gpui::transparent_black()
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.shops.game = None;
                         this.console_open(screen.clone(), cx)
@@ -939,16 +907,18 @@ impl Library {
             .gap(px(18. * u))
             .text_size(px(23. * u))
             .text_color(cpal::text_soft())
-            .child(round("console-find", "search").on_click(cx.listener(|this, _, w, cx| {
-                this.console.pad = false;
-                this.nav(Nav::Search, w, cx)
-            })))
             .child(
-                round("console-settings", "settings").on_click(cx.listener(|this, _, _, cx| {
+                round("console-find", "search").on_click(cx.listener(|this, _, w, cx| {
+                    this.console.pad = false;
+                    this.nav(Nav::Search, w, cx)
+                })),
+            )
+            .child(round("console-settings", "settings").on_click(cx.listener(
+                |this, _, _, cx| {
                     this.shops.game = None;
                     this.console_open(Screen::Settings, cx)
-                })),
-            );
+                },
+            )));
         // A newer Arkor.
         if let Some(r) = &self.app_update.available
             && !self.app_update.installing
@@ -1079,11 +1049,23 @@ impl Library {
         let mut hints: Vec<(&'static str, &'static str, Nav)> = Vec::new();
         let keyboard = self.console.overlay == Some(Overlay::Keyboard);
         let login = self.shops.login.is_some();
-        hints.push((
-            if pad { "A" } else { "↵" },
-            self.tr("Choose", "Seç"),
-            Nav::Accept,
-        ));
+        // What A does with the focused thing.
+        let accept = match item {
+            _ if self.console.overlay.is_some() || login => self.tr("Choose", "Seç"),
+            Some(Item {
+                act: Act::Play(_), ..
+            }) => self.tr("Play", "Oyna"),
+            Some(Item {
+                look:
+                    Look::Line {
+                        value: Value::Switch(_),
+                        ..
+                    },
+                ..
+            }) => self.tr("Change", "Değiştir"),
+            _ => self.tr("Choose", "Seç"),
+        };
+        hints.push((if pad { "A" } else { "↵" }, accept, Nav::Accept));
         if self.console.overlay.is_none()
             && !login
             && let Some(Item {
@@ -1121,24 +1103,42 @@ impl Library {
                 Act::ModsMenu(_) => self.tr("More", "Diğer"),
                 _ => self.tr("Play", "Oyna"),
             });
-            if let Some(text) = extra {
+            if let Some(text) = extra
+                && !matches!(
+                    item,
+                    Some(Item {
+                        act: Act::Play(_),
+                        ..
+                    })
+                )
+            {
                 hints.push((if pad { "X" } else { "Del" }, text, Nav::Extra));
             }
+            // Searching is where the games are.
+            if matches!(
+                self.console.screen(),
+                Screen::Home | Screen::Library | Screen::Stores
+            ) {
+                hints.push((
+                    if pad { "Y" } else { "Ctrl F" },
+                    self.tr("Search", "Ara"),
+                    Nav::Search,
+                ));
+            }
+        }
+        // The home has nothing behind it.
+        let home = self.console.screen() == Screen::Home && self.console.overlay.is_none();
+        if !home {
             hints.push((
-                if pad { "Y" } else { "Ctrl F" },
-                self.tr("Search", "Ara"),
-                Nav::Search,
+                if pad { "B" } else { "Esc" },
+                if folder {
+                    self.tr("Up", "Üst klasör")
+                } else {
+                    self.tr("Back", "Geri")
+                },
+                Nav::Back,
             ));
         }
-        hints.push((
-            if pad { "B" } else { "Esc" },
-            if folder {
-                self.tr("Up", "Üst klasör")
-            } else {
-                self.tr("Back", "Geri")
-            },
-            Nav::Back,
-        ));
         if !login {
             hints.push((
                 if pad { "Menu" } else { "F10" },
@@ -1178,23 +1178,16 @@ impl Library {
         }
         div()
             .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .h(px(78. * u))
-            .px(px(f.margin))
-            .pb(px(14. * u))
+            .bottom(px(36. * u))
+            .left(px(f.margin))
+            .right(px(f.margin))
+            .h(px(56. * u))
             .flex()
             .items_center()
             .justify_between()
             .gap(px(40. * u))
             .text_size(px(20. * u))
             .font_weight(FontWeight::MEDIUM)
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(cpal::bg().opacity(0.), 0.),
-                linear_color_stop(cpal::bg().opacity(0.85), 0.6),
-            ))
             .child(
                 div()
                     .min_w_0()
@@ -1208,21 +1201,11 @@ impl Library {
     // ---- The focused game, large ----
 
     fn spotlight(&self, item: &Option<Item>, f: Frame) -> Option<Div> {
+        if f.rail || self.game_glass() {
+            return self.hero(f);
+        }
         let u = f.u;
-        // The glass home tells of the rail's game, also while the focus is on its buttons.
-        let mut eyebrow = None;
         let (title, mut meta): (String, Vec<String>) = match self.console.screen() {
-            Screen::Home if f.rail => {
-                let g = self.home_pick()?;
-                if self
-                    .console_recent()
-                    .first()
-                    .is_some_and(|r| r.id == g.id)
-                {
-                    eyebrow = Some(self.tr("CONTINUE PLAYING", "OYNAMAYA DEVAM ET"));
-                }
-                self.spotlight_game(&g.id.clone())?
-            }
             Screen::Home => match item.as_ref().map(|i| &i.act)? {
                 Act::Screen(Screen::Game(id)) => self.spotlight_game(id)?,
                 Act::Screen(Screen::ShopGame(shop, _)) => {
@@ -1230,7 +1213,6 @@ impl Library {
                 }
                 _ => ("Arkor".into(), Vec::new()),
             },
-            Screen::Game(id) => self.spotlight_game(&id)?,
             Screen::Trouble(id) => {
                 let (title, _) = self.spotlight_game(&id)?;
                 (
@@ -1289,20 +1271,13 @@ impl Library {
             div()
                 .absolute()
                 .left(px(f.margin))
-                .top(px(if f.rail { 380. } else { 150. } * u))
+                .top(px(150. * u))
                 .w(px((1180. * u).min(f.width)))
-                .h(px(if f.rail { 390. } else { 286. } * u))
+                .h(px(286. * u))
                 .flex()
                 .flex_col()
                 .justify_end()
                 .gap(px(14. * u))
-                .children(eyebrow.map(|e| {
-                    div()
-                        .text_size(px(16. * u))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(cpal::text_soft())
-                        .child(e)
-                }))
                 .child(
                     div()
                         .text_size(px(if long { 60. } else { 96. } * u))
@@ -1382,7 +1357,14 @@ impl Library {
         for (ix, r) in rows.iter().enumerate() {
             // The glass home: its buttons stand under the large title, not under the rail.
             if f.rail && ix == 1 {
-                y = y.max(696. * u);
+                y = y.max(688. * u);
+            }
+            // A game's page: its buttons under its title, the quick switches at the bottom.
+            if self.game_glass() {
+                y = match ix {
+                    0 => 536. * u,
+                    _ => y.max(804. * u),
+                };
             }
             ys.push(y);
             y += f.row_height(r, cols);
@@ -1393,7 +1375,7 @@ impl Library {
         // A shelf comes to the top; everything else is kept around the middle.
         let h = f.row_height(&rows[row], cols);
         let target = match rows[row].kind {
-            _ if f.rail => 0.,
+            _ if f.rail || self.game_glass() => 0.,
             Kind::Shelf => ys[row],
             _ => ys[row] + h / 2. - view_h * 0.46,
         }
@@ -1486,6 +1468,10 @@ impl Library {
         let u = f.u;
         let mut out = div().absolute().left_0().w(px(f.vw)).top(px(y)).h(px(h));
         let mut top = 0.;
+        // A game's quick switches: a quiet row of small buttons under a line.
+        if is_quick(row) {
+            return out.child(self.quick_chips(row, ix, glows, f, cx));
+        }
         if let Some(title) = &row.title {
             out = out.child(
                 div()
@@ -1504,6 +1490,35 @@ impl Library {
             top = 56. * u;
         }
         match row.kind {
+            // The glass home's rail: the game it rests on is larger, the others make room.
+            Kind::Shelf if f.rail => {
+                let (w, _) = f.shelf_tile();
+                let gap = 14. * u;
+                let here = glows.iter().any(|g| *g > 0.01);
+                let pick = self.console.focus().col_of(ix);
+                let mut x = f.margin - shelf;
+                for (col, item) in row.items.iter().enumerate() {
+                    let big = if here {
+                        glows[col]
+                    } else if col == pick {
+                        1.
+                    } else {
+                        0.
+                    };
+                    let slot = w + 48. * u * big;
+                    if x <= f.vw && x + slot >= 0. {
+                        out = out.child(self.rail_tile(
+                            item,
+                            (ix, col),
+                            (x, top + 10. * u),
+                            (big, glows[col]),
+                            f,
+                            cx,
+                        ));
+                    }
+                    x += slot + gap;
+                }
+            }
             Kind::Shelf => {
                 let (w, th) = f.shelf_tile();
                 let step = w + 24. * u;
@@ -1539,8 +1554,7 @@ impl Library {
                 }
             }
             Kind::Pills
-                if ix == 0
-                    && matches!(self.console.screen(), Screen::Library | Screen::Stores) =>
+                if ix == 0 && matches!(self.console.screen(), Screen::Library | Screen::Stores) =>
             {
                 out = out.child(self.console_toolbar(row, ix, top, glows, f, cx));
             }
@@ -1550,10 +1564,17 @@ impl Library {
                     .left(px(f.margin))
                     .top(px(top + 8. * u))
                     .flex()
-                    .gap(px(14. * u));
+                    .items_center()
+                    .gap(px(12. * u));
+                // A game's page keeps a little more room after Play.
+                let apart = self.game_glass() && ix == 0;
                 for (col, item) in row.items.iter().enumerate() {
-                    line =
-                        line.child(self.console_pill(item, ("pill", ix, col), glows[col], f, cx));
+                    let pill = self.console_pill(item, ("pill", ix, col), glows[col], f, cx);
+                    line = line.child(if apart && col == 1 {
+                        div().ml(px(20. * u)).child(pill).into_any_element()
+                    } else {
+                        pill
+                    });
                 }
                 out = out.child(line);
             }
@@ -1788,16 +1809,19 @@ impl Library {
         };
         let act = item.act.clone();
         let over = id.0.starts_with("over");
+        // "…": a round button of three dots.
+        let more = icon == "ellipsis";
         div()
             .id((id.0, id.1 * 1000 + id.2))
             .flex_none()
-            .h(px(64. * u))
-            .px(px(if main { 48. } else { 28. } * u))
+            .h(px(if main { 72. } else { 64. } * u))
+            .when(more, |d| d.w(px(64. * u)).justify_center())
+            .when(!more, |d| d.px(px(if main { 64. } else { 28. } * u)))
             .flex()
             .items_center()
             .gap(px(12. * u))
             .rounded_full()
-            .text_size(px(22. * u))
+            .text_size(px(if main { 26. } else { 22. } * u))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
             .cursor_pointer()
@@ -1821,18 +1845,24 @@ impl Library {
                     }])
                 } else if on {
                     d.bg(pal::accent().opacity(0.35))
-                } else if main {
-                    d.bg(cpal::glass_hi())
                 } else {
                     d.bg(cpal::glass()).hover(|h| h.bg(cpal::glass_hi()))
                 }
             })
-            .child(if icon == "loader-circle" {
-                super::loader::spinner(30. * u, f.still)
-            } else {
-                style::icon(icon, 23. * u, color).into_any_element()
+            .map(|d| {
+                if more {
+                    d.gap(px(5. * u))
+                        .children((0..3).map(|_| div().size(px(6. * u)).rounded_full().bg(color)))
+                } else {
+                    d.child(if icon == "loader-circle" {
+                        super::loader::spinner(30. * u, f.still)
+                    } else {
+                        style::icon(icon, if main { 26. } else { 22. } * u, color)
+                            .into_any_element()
+                    })
+                    .child(item.label.clone())
+                }
             })
-            .child(item.label.clone())
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.console_click(over, (id.1, id.2), act.clone(), w, cx)
             }))
@@ -2483,7 +2513,8 @@ impl Library {
                     let mut pills = div().flex().items_center().gap(px(12. * u));
                     for (c, item) in line.items.iter().enumerate() {
                         let glow = if r == row && c == col { 1. } else { 0. };
-                        pills = pills.child(self.console_pill(item, ("over-pill", r, c), glow, f, cx));
+                        pills =
+                            pills.child(self.console_pill(item, ("over-pill", r, c), glow, f, cx));
                     }
                     pills.into_any_element()
                 } else {
@@ -2599,15 +2630,15 @@ impl Library {
                         .cursor_pointer()
                         .map(|d| {
                             if focused {
-                                d.bg(cpal::focus()).text_color(cpal::on_focus()).shadow(vec![
-                                    BoxShadow {
+                                d.bg(cpal::focus())
+                                    .text_color(cpal::on_focus())
+                                    .shadow(vec![BoxShadow {
                                         color: cpal::focus().opacity(0.25),
                                         offset: point(px(0.), px(0.)),
                                         blur_radius: px(24. * u),
                                         spread_radius: px(0.),
                                         inset: false,
-                                    },
-                                ])
+                                    }])
                             } else {
                                 d.bg(cpal::glass())
                                     .text_color(cpal::text())
@@ -3027,12 +3058,7 @@ impl Library {
                 .get(id)
                 .map(|g| g.name.to_uppercase())
                 .unwrap_or_default();
-            let art = self.console_art(
-                &Art::Game(id.clone()),
-                "",
-                (48. * u, 72. * u, 8. * u),
-                cx,
-            );
+            let art = self.console_art(&Art::Game(id.clone()), "", (48. * u, 72. * u, 8. * u), cx);
             out = out.child(
                 div()
                     .absolute()
@@ -3155,8 +3181,11 @@ impl Library {
                     _ => None,
                 };
                 if let Some((title, rows)) = peek {
-                    let lines: Vec<&Item> =
-                        rows.iter().filter_map(|r| r.items.first()).take(7).collect();
+                    let lines: Vec<&Item> = rows
+                        .iter()
+                        .filter_map(|r| r.items.first())
+                        .take(7)
+                        .collect();
                     let n = lines.len();
                     let mut group = div()
                         .w(px(right_w))
@@ -3192,6 +3221,413 @@ impl Library {
             Side::None => {}
         }
         Some(out)
+    }
+}
+
+/// A row of a game's quick switches.
+fn is_quick(row: &Row) -> bool {
+    !row.items.is_empty()
+        && row
+            .items
+            .iter()
+            .all(|i| matches!(i.act, Act::Opt(super::console::Opt::Quick(_))))
+}
+
+/// Writing with room between its letters (small capitals over a section).
+pub(super) fn spaced(text: &str, size: f32, share: f32) -> Div {
+    let gap = size * share;
+    let mut out = div().flex().items_center();
+    for c in text.chars() {
+        out = out.child(if c == ' ' {
+            div().w(px(size * 0.28 + gap))
+        } else {
+            div().mr(px(gap)).child(c.to_string())
+        });
+    }
+    out
+}
+
+impl Library {
+    /// A game's page in the glass look: its buttons under its large title.
+    pub(super) fn game_glass(&self) -> bool {
+        matches!(self.console.screen(), Screen::Game(_))
+    }
+
+    /// What a game is, in a word on a small white label: its store, or the system.
+    pub(super) fn store_badge(&self, g: &arkor_core::library::LibraryGame) -> String {
+        use arkor_core::library::GameKind;
+        match (&g.kind, self.entry_shop(g)) {
+            (GameKind::Steam { .. }, _) => "STEAM".into(),
+            (_, Some((Shop::Epic, _))) => "EPIC".into(),
+            (_, Some((Shop::Gog, _))) => "GOG".into(),
+            (_, Some((Shop::Amazon, _))) => "AMAZON".into(),
+            (_, Some((Shop::Steam, _))) => "STEAM".into(),
+            (GameKind::Windows, _) => "WINDOWS".into(),
+            (GameKind::Linux, _) => "LINUX".into(),
+            (GameKind::Emulated { system, .. }, _) => system.to_uppercase(),
+            _ => self.kind_label(g).to_uppercase(),
+        }
+    }
+
+    fn badge(&self, text: String, f: Frame) -> Div {
+        let u = f.u;
+        div()
+            .flex_none()
+            .px(px(10. * u))
+            .py(px(4. * u))
+            .rounded(px(8. * u))
+            .bg(cpal::focus())
+            .text_size(px(14. * u))
+            .font_weight(FontWeight::BOLD)
+            .text_color(cpal::on_focus())
+            .child(text)
+    }
+
+    /// How long a game was played, when last, how big it is: (icon, words).
+    fn hero_meta(&self, id: &str) -> Vec<(&'static str, String)> {
+        let Some(g) = self.library.get(id) else {
+            return Vec::new();
+        };
+        let gid = g.game_id();
+        let (played, last) = self.playtime(&gid);
+        let mut out = Vec::new();
+        if played > 0 {
+            let hours = played / 3600;
+            let text = if hours > 0 {
+                format!("{hours} {}", self.tr("h played", "sa oynandı"))
+            } else {
+                format!(
+                    "{} {}",
+                    (played / 60).max(1),
+                    self.tr("min played", "dk oynandı")
+                )
+            };
+            out.push(("clock", text));
+        }
+        if self.running.contains_key(&gid.to_string()) {
+            out.push(("circle-play", self.tr("Running", "Çalışıyor").into()));
+        } else if let Some(last) = last {
+            out.push((
+                "rotate-ccw",
+                super::game_page::ago(
+                    arkor_core::stats::now().saturating_sub(last),
+                    self.global.language,
+                ),
+            ));
+        }
+        if let Some(bytes) = self.game_size(g) {
+            out.push(("hard-drive", arkor_launch::progress::human_bytes(bytes)));
+        }
+        out
+    }
+
+    /// The glass home's and a game page's large part: the game's name and what it is.
+    fn hero(&self, f: Frame) -> Option<Div> {
+        let u = f.u;
+        let (g, home) = match self.console.screen() {
+            Screen::Home => (self.home_pick()?, true),
+            Screen::Game(id) => (self.library.get(&id)?, false),
+            _ => return None,
+        };
+        let mut out = div().absolute().inset_0();
+        // The home: under the rail, the name of the game it rests on.
+        if home {
+            out = out.child(
+                div()
+                    .absolute()
+                    .left(px(f.margin))
+                    .top(px(390. * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(12. * u))
+                    .child(self.badge(self.store_badge(g), f))
+                    .child(
+                        div()
+                            .text_size(px(24. * u))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(g.name.clone()),
+                    ),
+            );
+        }
+        // Over the name: "continue playing", or the store and Proton on a game's page.
+        let over: Option<AnyElement> = if home {
+            self.console_recent()
+                .first()
+                .is_some_and(|r| r.id == g.id)
+                .then(|| {
+                    spaced(
+                        self.tr("CONTINUE PLAYING", "OYNAMAYA DEVAM ET"),
+                        16. * u,
+                        0.14,
+                    )
+                    .text_size(px(16. * u))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cpal::text_soft())
+                    .into_any_element()
+                })
+        } else {
+            use arkor_core::library::GameKind;
+            let proton = matches!(
+                g.kind,
+                GameKind::Windows | GameKind::Epic { .. } | GameKind::Amazon { .. }
+            ) && self.entry().is_some_and(|e| e.id == g.id);
+            let what = proton.then(|| {
+                let p = super::console::Opt::Game(super::console_settings::GameOpt::Proton);
+                match self.opt_value(&p) {
+                    Value::Choice(t) | Value::Text(t) => format!("Proton · {t}"),
+                    _ => "Proton".into(),
+                }
+            });
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12. * u))
+                    .child(self.badge(self.store_badge(g), f))
+                    .children(what.map(|w| {
+                        div()
+                            .text_size(px(20. * u))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cpal::text_soft())
+                            .child(w)
+                    }))
+                    .into_any_element(),
+            )
+        };
+        let long = g.name.chars().count() > 22;
+        let mut meta = div().flex().items_center().gap(px(22. * u));
+        for (icon, text) in self.hero_meta(&g.id) {
+            meta = meta.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8. * u))
+                    .child(style::icon(icon, 20. * u, cpal::text_soft()))
+                    .child(text),
+            );
+        }
+        // The block grows upwards from where its buttons are.
+        let (top, bottom) = if home { (430., 764.) } else { (120., 598.) };
+        Some(
+            out.child(
+                div()
+                    .absolute()
+                    .left(px(f.margin))
+                    .top(px(top * u))
+                    .w(px((1180. * u).min(f.width)))
+                    .h(px((bottom - top) * u))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .gap(px(16. * u))
+                    .children(over)
+                    .child(
+                        div()
+                            .text_size(px(if long { 72. } else { 104. } * u))
+                            .line_height(relative(1.2))
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .text_color(cpal::text())
+                            .line_clamp(2)
+                            .child(g.name.clone()),
+                    )
+                    .child(
+                        meta.text_size(px(22. * u))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(cpal::text_soft()),
+                    ),
+            ),
+        )
+    }
+
+    /// One cover of the glass home's rail; `big` is how far it has grown (the game the
+    /// home is about is larger), `glow` how much of the focus ring it has.
+    fn rail_tile(
+        &mut self,
+        item: &Item,
+        (row, col): (usize, usize),
+        (x, y): (f32, f32),
+        (big, glow): (f32, f32),
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let (w, h) = f.shelf_tile();
+        let (cw, ch) = (w + 32. * u * big, h + 48. * u * big);
+        let pad = 8. * u * big;
+        let radius = (21.33 + 2.67 * big) * u;
+        let focused = glow > 0.5;
+        let picture = match &item.look {
+            Look::Cover(art) => self.console_art(art, &item.label, (cw, ch, radius), cx),
+            // The way to every game: a glass tile with its sign.
+            Look::Pill { icon, .. } => div()
+                .w(px(cw))
+                .h(px(ch))
+                .rounded(px(26.67 * u))
+                .flex()
+                .items_center()
+                .justify_center()
+                .map(|d| {
+                    if focused {
+                        d.bg(cpal::focus())
+                    } else {
+                        d.bg(cpal::glass_hi())
+                            .border_1()
+                            .border_color(cpal::glass_line())
+                    }
+                })
+                .child(style::icon(
+                    icon,
+                    48. * u,
+                    if focused {
+                        cpal::on_focus()
+                    } else {
+                        cpal::text()
+                    },
+                ))
+                .into_any_element(),
+            _ => div().into_any_element(),
+        };
+        let ring = self.console_focus_color();
+        let act = item.act.clone();
+        div()
+            .id(("console-rail", row * 1000 + col))
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(cw + pad * 2.))
+            .h(px(ch + pad * 2.))
+            .cursor_pointer()
+            .when(glow > 0.01, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(px(32. * u))
+                        .border(px(3. * u))
+                        .border_color(ring.opacity(glow))
+                        .shadow(vec![BoxShadow {
+                            color: ring.opacity(0.22 * glow),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(48. * u),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }]),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(pad))
+                    .top(px(pad))
+                    .child(picture)
+                    .children(item.mark.map(|icon| {
+                        div()
+                            .absolute()
+                            .top(px(8. * u))
+                            .left(px(8. * u))
+                            .size(px(30. * u))
+                            .rounded_full()
+                            .bg(cpal::glass_dark())
+                            .border_1()
+                            .border_color(cpal::glass_line())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(style::icon(icon, 16. * u, pal::success()))
+                    })),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.console.pad = false;
+                this.console.focus_mut().set(row, col);
+                this.console_do(act.clone(), w, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A game's quick switches: a line, their name, and small buttons that show whether
+    /// each is on.
+    fn quick_chips(
+        &self,
+        row: &Row,
+        ix: usize,
+        glows: &[f32],
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let u = f.u;
+        let mut chips = div().flex().items_center().gap(px(10. * u));
+        for (col, item) in row.items.iter().enumerate() {
+            let (icon, on) = match &item.look {
+                Look::Pill { icon, on, .. } => (*icon, *on),
+                _ => ("circle", false),
+            };
+            let focused = glows[col] > 0.5;
+            let color = if focused {
+                cpal::on_focus()
+            } else if on {
+                cpal::text()
+            } else {
+                cpal::text_soft()
+            };
+            let act = item.act.clone();
+            chips = chips.child(
+                div()
+                    .id(("console-quick", ix * 1000 + col))
+                    .h(px(44. * u))
+                    .pl(px(14. * u))
+                    .pr(px(16. * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(8. * u))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(18. * u))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .map(|d| {
+                        if focused {
+                            d.bg(cpal::focus())
+                        } else if on {
+                            d.bg(pal::accent().opacity(0.3))
+                                .border_1()
+                                .border_color(pal::accent())
+                        } else {
+                            d.bg(cpal::glass()).hover(|h| h.bg(cpal::glass_hi()))
+                        }
+                    })
+                    .child(style::icon(icon, 18. * u, color))
+                    .child(item.label.clone())
+                    .child(div().size(px(7. * u)).rounded_full().bg(if on {
+                        gpui::rgb(0x34d399).into()
+                    } else if focused {
+                        cpal::on_focus().opacity(0.3)
+                    } else {
+                        cpal::text().opacity(0.3)
+                    }))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.console_click(false, (ix, col), act.clone(), w, cx)
+                    })),
+            );
+        }
+        div()
+            .absolute()
+            .left(px(f.margin))
+            .top_0()
+            .flex()
+            .flex_col()
+            .gap(px(16. * u))
+            .child(div().w(px(760. * u)).h(px(1.)).bg(cpal::glass_line()))
+            .child(
+                spaced(
+                    &row.title.clone().unwrap_or_default().to_uppercase(),
+                    15. * u,
+                    0.12,
+                )
+                .text_size(px(15. * u))
+                .font_weight(FontWeight::BOLD)
+                .text_color(cpal::muted()),
+            )
+            .child(chips)
     }
 }
 

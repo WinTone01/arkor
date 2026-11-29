@@ -284,6 +284,8 @@ pub(super) enum Act {
     AddFile(PathBuf),
     AddLauncher(&'static str),
     EditGame(String),
+    /// A game's other things (its "…" button): arranging it, Proton, Steam's pages, removing.
+    GameMore(String),
     Favorite(String),
     HideGame(String),
     PickCategory(String),
@@ -549,6 +551,11 @@ pub(super) struct Focus {
 impl Focus {
     pub(super) fn col(&self) -> usize {
         self.cols.get(&self.row).copied().unwrap_or(0)
+    }
+
+    /// Where the focus is, or was left, in another row.
+    pub(super) fn col_of(&self, row: usize) -> usize {
+        self.cols.get(&row).copied().unwrap_or(0)
     }
 
     /// Keeps the focus on something that exists.
@@ -820,6 +827,8 @@ pub(super) struct Console {
     heroes: HashMap<String, Option<PathBuf>>,
     /// When the window's leftovers were last cleared.
     pub(super) trimmed: Option<Instant>,
+    /// How big library games' folders are (`None` while it is measured, or unknown).
+    pub(super) sizes: HashMap<String, Option<u64>>,
 }
 
 impl Console {
@@ -972,6 +981,55 @@ impl Library {
         rail
     }
 
+    /// How big a game is on the disk: its store says, or its folder was measured.
+    pub(super) fn game_size(&self, g: &LibraryGame) -> Option<u64> {
+        if let Some((shop, id)) = self.entry_shop(g)
+            && let Some(size) = self.shops.installed(shop, &id).and_then(|i| i.size)
+        {
+            return Some(size);
+        }
+        self.console.sizes.get(&g.id).copied().flatten()
+    }
+
+    /// Measures the folder of the game the screen is about, once.
+    pub(super) fn console_want_size(&mut self, cx: &mut Context<Self>) {
+        let id = match self.console.screen() {
+            Screen::Home if self.home_glass() => self.home_pick().map(|g| g.id.clone()),
+            Screen::Game(id) => Some(id),
+            _ => None,
+        };
+        let Some(id) = id else { return };
+        if cfg!(test) || self.console.sizes.contains_key(&id) {
+            return;
+        }
+        self.console.sizes.insert(id.clone(), None);
+        let Some(g) = self.library.get(&id) else {
+            return;
+        };
+        if self.game_size(g).is_some() {
+            return;
+        }
+        // A folder of its own, not the home folder or a whole drive.
+        let Some(dir) = g
+            .to_game()
+            .install_dir
+            .filter(|d| d.components().count() > 3)
+        else {
+            return;
+        };
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let bytes = bg
+                .spawn(async move { arkor_launch::storage::size_of(&dir) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.console.sizes.insert(id, (bytes > 0).then_some(bytes));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The rail's game the home is about: where the rail's focus is, or was left.
     pub(super) fn home_pick(&self) -> Option<&LibraryGame> {
         let rail = self.home_rail();
@@ -989,11 +1047,16 @@ impl Library {
                 } else {
                     Item::main(Act::Play(gid), "play", self.tr("Play", "Oyna"))
                 };
+                let mut covers: Vec<Item> = rail.iter().map(|g| self.game_item(g)).collect();
+                // The rail ends with the way to every game.
+                covers.push(Item::pill(
+                    Act::Screen(Screen::Library),
+                    "layout-grid",
+                    self.tr("All games", "Tüm oyunlar"),
+                    false,
+                ));
                 return vec![
-                    Row::new(
-                        Kind::Shelf,
-                        rail.iter().map(|g| self.game_item(g)).collect(),
-                    ),
+                    Row::new(Kind::Shelf, covers),
                     Row::new(
                         Kind::Pills,
                         vec![
@@ -1004,6 +1067,7 @@ impl Library {
                                 self.tr("Game page", "Oyun sayfası"),
                                 false,
                             ),
+                            self.more_item(&g.id),
                         ],
                     ),
                 ];
@@ -1532,47 +1596,20 @@ impl Library {
         } else {
             Item::main(Act::Play(gid.clone()), "play", self.tr("Play", "Oyna"))
         }];
-        let shop = self.entry_shop(&g);
-        if let Some((shop, id)) = &shop {
-            match self.shop_job(*shop, id) {
-                Some((key, f)) => pills.push(Item::pill(
-                    Act::Download(key),
-                    "download",
-                    match f {
-                        Some(f) => self.percent(f),
-                        None => self.tr("In queue", "Sırada").into(),
-                    },
-                    true,
-                )),
-                None if self.shop_update(*shop, id) => pills.push(Item::pill(
-                    Act::Update(*shop, id.clone()),
-                    "circle-arrow-up",
-                    self.tr("Update", "Güncelle"),
-                    true,
-                )),
-                None => pills.push(Item::pill(
-                    Act::Repair(*shop, id.clone()),
-                    "shield-check",
-                    self.tr("Check files", "Dosyaları denetle"),
-                    false,
-                )),
-            }
-        }
+        // The game's own settings, its saves and mods; then what its store does with it.
         pills.push(Item::pill(
             Act::Screen(Screen::GameSettings(g.id.clone())),
             "sliders-horizontal",
             self.tr("Settings", "Ayarlar"),
             false,
         ));
-        pills.push(Item::pill(
-            Act::EditGame(g.id.clone()),
-            "pencil",
-            self.tr("Arrange", "Düzenle"),
-            false,
-        ));
         pills.extend(
             self.saves_pill()
-                .filter(|_| self.entry().is_some_and(|e| e.id == g.id)),
+                .filter(|_| self.entry().is_some_and(|e| e.id == g.id))
+                .map(|mut p| {
+                    p.label = self.tr("Saves", "Kayıtlar").into();
+                    p
+                }),
         );
         pills.push(Item::pill(
             Act::Screen(Screen::Mods(g.id.clone())),
@@ -1580,49 +1617,46 @@ impl Library {
             self.tr("Mods", "Modlar"),
             false,
         ));
+        let shop = self.entry_shop(&g);
         if let Some((shop, id)) = &shop {
-            pills.push(match self.removing_pill(*shop, id) {
-                Some(pill) => pill,
-                None => Item::pill(
-                    Act::AskUninstall(*shop, id.clone()),
-                    "trash",
-                    self.tr("Uninstall", "Kaldır"),
-                    false,
-                ),
-            });
+            pills.push(
+                match (self.removing_pill(*shop, id), self.shop_job(*shop, id)) {
+                    (Some(pill), _) => pill,
+                    (None, Some((key, f))) => Item::pill(
+                        Act::Download(key),
+                        "download",
+                        match f {
+                            Some(f) => self.percent(f),
+                            None => self.tr("In queue", "Sırada").into(),
+                        },
+                        true,
+                    ),
+                    (None, None) if self.shop_update(*shop, id) => Item::pill(
+                        Act::Update(*shop, id.clone()),
+                        "circle-arrow-up",
+                        self.tr("Update", "Güncelle"),
+                        true,
+                    ),
+                    (None, None) => Item::pill(
+                        Act::Repair(*shop, id.clone()),
+                        "shield-check",
+                        self.tr("Check", "Denetle"),
+                        false,
+                    ),
+                },
+            );
         }
+        pills.push(self.more_item(&g.id));
         let mut rows = vec![Row::new(Kind::Pills, pills)];
-        if let GameKind::Steam { appid } = &g.kind {
-            rows.extend(appid.parse().ok().and_then(|a| self.steam_pills(a)));
-        }
         // The switches need the game's profile, which is the selected game's.
         if self.entry().is_some_and(|e| e.id == g.id) {
-            if matches!(
-                g.kind,
-                GameKind::Windows | GameKind::Epic { .. } | GameKind::Amazon { .. }
-            ) {
-                let proton = match &self.profile.proton {
-                    Some(p) => p.clone(),
-                    None => self.tr("Automatic", "Otomatik").to_string(),
-                };
-                let _ = proton;
-                rows.push(Row::new(
-                    Kind::Line,
-                    vec![Item::line(
-                        Act::Opt(Opt::Game(super::console_settings::GameOpt::Proton)),
-                        "wine",
-                        "Proton",
-                        self.opt_value(&Opt::Game(super::console_settings::GameOpt::Proton)),
-                    )],
-                ));
-            }
             // The quick switches: one quiet row of small buttons, lit when on.
             let quick = super::features::QUICK
                 .into_iter()
                 .enumerate()
                 .map(|(ix, (key, _, _))| {
-                    let (label, icon, on) = self.quick_label(key);
-                    Item::pill(Act::Opt(Opt::Quick(ix)), icon, label, on)
+                    let (_, icon, on) = self.quick_label(key);
+                    Item::pill(Act::Opt(Opt::Quick(ix)), icon, self.quick_short(key), on)
                 })
                 .collect();
             rows.push(Row::titled(
@@ -1632,6 +1666,67 @@ impl Library {
             ));
         }
         rows
+    }
+
+    /// A quick switch's name on its small button.
+    fn quick_short(&self, key: &str) -> &'static str {
+        match key {
+            "mangohud" => "FPS",
+            "gamescope" => "Gamescope",
+            "lsfg" => self.tr("Frame generation", "Kare üretimi"),
+            "vkbasalt" => self.tr("Sharpening", "Keskinlik"),
+            _ => self.tr("Keep awake", "Uyku engelle"),
+        }
+    }
+
+    /// The round "…" button of a game.
+    fn more_item(&self, id: &str) -> Item {
+        Item::pill(
+            Act::GameMore(id.to_string()),
+            "ellipsis",
+            self.tr("More", "Diğer"),
+            false,
+        )
+    }
+
+    /// What the "…" button of a game offers.
+    pub(super) fn game_more(&mut self, id: &str) {
+        let Some(g) = self.library.get(id).cloned() else {
+            return;
+        };
+        let mut options: Vec<(String, Act)> = vec![(
+            self.tr("Arrange", "Düzenle").into(),
+            Act::EditGame(g.id.clone()),
+        )];
+        if self.entry().is_some_and(|e| e.id == g.id)
+            && matches!(
+                g.kind,
+                GameKind::Windows | GameKind::Epic { .. } | GameKind::Amazon { .. }
+            )
+        {
+            let proton = Opt::Game(super::console_settings::GameOpt::Proton);
+            let value = match self.opt_value(&proton) {
+                Value::Choice(t) | Value::Text(t) => format!("Proton · {t}"),
+                _ => "Proton".into(),
+            };
+            options.push((value, Act::Opt(proton)));
+        }
+        if let GameKind::Steam { appid } = &g.kind
+            && let Some(row) = appid.parse().ok().and_then(|a| self.steam_pills(a))
+        {
+            options.extend(row.items.into_iter().map(|i| (i.label, i.act)));
+        }
+        if let Some((shop, sid)) = self.entry_shop(&g)
+            && self.removing_pill(shop, &sid).is_none()
+        {
+            options.push((
+                self.tr("Uninstall", "Kaldır").into(),
+                Act::AskUninstall(shop, sid),
+            ));
+        }
+        options.push((self.tr("Close", "Kapat").into(), Act::Close));
+        let options = options.into_iter().map(|(t, a)| (t, a, false)).collect();
+        self.console_overlay(Overlay::Pick(g.name.clone(), options));
     }
 
     /// The button of a game that is being removed.
@@ -2031,7 +2126,31 @@ impl Library {
         };
         match overlay {
             Overlay::Menu => {
-                let mut rows = vec![line(Act::Close, "arrow-left", self.tr("Go on", "Devam et"))];
+                // The computer's power first, side by side (each one asks first); then the lines.
+                let mut rows = vec![Row::new(
+                    Kind::Pills,
+                    vec![
+                        Item::pill(
+                            Act::AskPower(Power::Suspend),
+                            "moon",
+                            self.tr("Suspend", "Uyku"),
+                            false,
+                        ),
+                        Item::pill(
+                            Act::AskPower(Power::Restart),
+                            "rotate-cw",
+                            self.tr("Restart", "Yeniden başlat"),
+                            false,
+                        ),
+                        Item::pill(
+                            Act::AskPower(Power::Off),
+                            "power",
+                            self.tr("Shut down", "Kapat"),
+                            false,
+                        ),
+                    ],
+                )];
+                rows.push(line(Act::Close, "arrow-left", self.tr("Go on", "Devam et")));
                 if self.quick_target().is_some() {
                     rows.push(line(
                         Act::QuickBack,
@@ -2062,30 +2181,6 @@ impl Library {
                     Act::AskQuit,
                     "log-out",
                     self.tr("Quit Arkor", "Arkor'dan çık"),
-                ));
-                // The computer's power, side by side at the end (each one asks first).
-                rows.push(Row::new(
-                    Kind::Pills,
-                    vec![
-                        Item::pill(
-                            Act::AskPower(Power::Suspend),
-                            "moon",
-                            self.tr("Suspend", "Uyku"),
-                            false,
-                        ),
-                        Item::pill(
-                            Act::AskPower(Power::Restart),
-                            "rotate-cw",
-                            self.tr("Restart", "Yeniden başlat"),
-                            false,
-                        ),
-                        Item::pill(
-                            Act::AskPower(Power::Off),
-                            "power",
-                            self.tr("Shut down", "Kapat"),
-                            false,
-                        ),
-                    ],
                 ));
                 rows
             }
@@ -2839,6 +2934,8 @@ impl Library {
                 focus.row = options.iter().position(|(_, _, on)| *on).unwrap_or(0);
             }
             Overlay::Keyboard => focus.set(1, 4),
+            // The menu's power buttons are at its top; "Go on" is under them.
+            Overlay::Menu => focus.set(1, 0),
             _ => {}
         }
         self.console.over_focus = focus;
@@ -3607,6 +3704,7 @@ impl Library {
             Act::QuickBack | Act::QuickHome | Act::QuickShot | Act::QuickClip => {
                 self.quick_act(act, window, cx)
             }
+            Act::GameMore(id) => self.game_more(&id),
             Act::EmuAddSuggested(ix) => self.emu_add_suggested(ix, cx),
             Act::EmuOpen(id) => self.emu_open(&id, cx),
             Act::AddScan
