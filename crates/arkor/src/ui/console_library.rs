@@ -535,6 +535,7 @@ impl Library {
                             look: Look::Cover(Art::File(thumb.clone()?, false)),
                             progress: None,
                             mark: None,
+                            tag: None,
                         })
                     })
                     .collect();

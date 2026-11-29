@@ -59,6 +59,16 @@ impl Shop {
         }
     }
 
+    /// The name where there is little room ("Epic", "Amazon").
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Shop::Epic => "Epic",
+            Shop::Gog => "GOG",
+            Shop::Amazon => "Amazon",
+            Shop::Steam => "Steam",
+        }
+    }
+
     fn store(self) -> Store {
         match self {
             Shop::Epic => Store::Epic,

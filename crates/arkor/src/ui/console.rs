@@ -441,6 +441,8 @@ pub(super) struct Item {
     pub(super) progress: Option<f32>,
     /// Running or installed: a small mark on the cover.
     pub(super) mark: Option<&'static str>,
+    /// A word on the cover's corner ("In queue").
+    pub(super) tag: Option<&'static str>,
 }
 
 impl Item {
@@ -456,6 +458,7 @@ impl Item {
             },
             progress: None,
             mark: None,
+            tag: None,
         }
     }
 
@@ -486,6 +489,7 @@ impl Item {
             },
             progress: None,
             mark: None,
+            tag: None,
         }
     }
 
@@ -497,6 +501,7 @@ impl Item {
             look: Look::Key(wide),
             progress: None,
             mark: None,
+            tag: None,
         }
     }
 }
@@ -877,13 +882,14 @@ impl Library {
             act: Act::Screen(Screen::Game(g.id.clone())),
             label: g.name.clone(),
             sub: if played > 0 {
-                arkor_core::stats::format_duration(played)
+                self.played_short(played)
             } else {
                 self.kind_label(g).to_string()
             },
             look: Look::Cover(Art::Game(g.id.clone())),
             progress: job.and_then(|(_, f)| f),
             mark: running.then_some("play").or(g.favorite.then_some("star")),
+            tag: None,
         }
     }
 
@@ -897,12 +903,28 @@ impl Library {
             sub: match &job {
                 Some((_, Some(f))) => self.percent(*f),
                 Some((_, None)) => self.tr("In queue", "Sırada").into(),
+                None if installed => {
+                    format!("{} · {}", shop.short_name(), self.tr("installed", "kurulu"))
+                }
                 None => shop.name().into(),
             },
             look: Look::Cover(Art::Shop(shop, g.id.clone())),
-            progress: job.and_then(|(_, f)| f),
+            progress: job.as_ref().and_then(|(_, f)| *f),
             mark: installed.then_some("check"),
+            tag: matches!(job, Some((_, None))).then(|| self.tr("In queue", "Sırada")),
         })
+    }
+
+    /// How long something was played, in the language's own short words ("34 sa").
+    pub(super) fn played_short(&self, secs: u64) -> String {
+        let tr = self.global.language == arkor_core::Language::Tr;
+        let (h, m) = (secs / 3600, (secs % 3600) / 60);
+        match (h, tr) {
+            (0, true) => format!("{} dk", m.max(1)),
+            (0, false) => format!("{} min", m.max(1)),
+            (h, true) => format!("{h} sa"),
+            (h, false) => format!("{h} h"),
+        }
     }
 
     /// Library entries by when they were played last, the never played ones left out.
@@ -1242,7 +1264,7 @@ impl Library {
             pills.push(Item::pill(
                 Act::ShopTab(Some(shop)),
                 shops_page::shop_icon(shop),
-                shop.name(),
+                shop.short_name(),
                 tab == Some(shop),
             ));
         }

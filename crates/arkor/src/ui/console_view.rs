@@ -49,13 +49,13 @@ const LINE_COL: usize = 1_000_000;
 impl Frame {
     /// One tile of a grid, and the gap between two.
     fn tile(&self, cols: usize) -> (f32, f32) {
-        let gap = 28. * self.u;
+        let gap = 26. * self.u;
         let w = (self.width - gap * (cols.max(1) - 1) as f32) / cols.max(1) as f32;
         (w.floor(), gap)
     }
 
     fn cols(&self) -> usize {
-        let gap = 28. * self.u;
+        let gap = 26. * self.u;
         (((self.width + gap) / (206. * self.u * self.scale + gap)).floor() as usize).max(3)
     }
 
@@ -75,7 +75,7 @@ impl Frame {
         let u = self.u;
         let body = match row.kind {
             Kind::Shelf => self.shelf_tile().1 + 92. * u,
-            Kind::Grid => self.tile(cols).0 * 1.5 + 88. * u,
+            Kind::Grid => self.tile(cols).0 * 1.5 + 96. * u,
             Kind::Pills => 88. * u,
             Kind::Keys => 78. * u,
             Kind::Line => {
@@ -206,6 +206,8 @@ impl Library {
         // large title (see `console_body`).
         let top = if f.rail || self.game_glass() {
             96. * u
+        } else if self.toolbar_screen() {
+            108. * u
         } else if let Some(t) = self.side_top() {
             t * u
         } else if spot.is_some() {
@@ -1359,6 +1361,14 @@ impl Library {
             if f.rail && ix == 1 {
                 y = y.max(688. * u);
             }
+            // The library and the stores: the toolbar, a store's login under it, the covers.
+            if self.toolbar_screen() {
+                if is_login(r) {
+                    y = 104. * u;
+                } else if r.kind == Kind::Grid && ix > 0 && rows[ix - 1].kind != Kind::Grid {
+                    y = if is_login(&rows[ix - 1]) { 192. } else { 150. } * u;
+                }
+            }
             // A game's page: its buttons under its title, the quick switches at the bottom.
             if self.game_glass() {
                 y = match ix {
@@ -1451,6 +1461,28 @@ impl Library {
                     .opacity(fade),
             );
         }
+        // The library: how many games it shows, over them.
+        if self.console.screen() == Screen::Library
+            && let Some(g) = rows.iter().position(|r| r.kind == Kind::Grid)
+        {
+            let n: usize = rows
+                .iter()
+                .filter(|r| r.kind == Kind::Grid)
+                .map(|r| r.items.len())
+                .sum();
+            let y = ys[g] - 34. * u - focus.scroll + above;
+            if y > -30. * u {
+                out = out.child(
+                    div()
+                        .absolute()
+                        .left(px(f.margin))
+                        .top(px(y))
+                        .text_size(px(20. * u))
+                        .text_color(cpal::muted())
+                        .child(format!("{n} {}", self.tr("games", "oyun"))),
+                );
+            }
+        }
         out.into_any_element()
     }
 
@@ -1471,6 +1503,10 @@ impl Library {
         // A game's quick switches: a quiet row of small buttons under a line.
         if is_quick(row) {
             return out.child(self.quick_chips(row, ix, glows, f, cx));
+        }
+        // The stores one is not logged in to: a note with the way to log in.
+        if is_login(row) {
+            return out.child(self.login_notice(row, ix, glows, f, cx));
         }
         if let Some(title) = &row.title {
             out = out.child(
@@ -1543,11 +1579,11 @@ impl Library {
                 let (w, gap) = f.tile(self.console.cols);
                 for (col, item) in row.items.iter().enumerate() {
                     let x = f.margin + col as f32 * (w + gap);
-                    out = out.child(self.console_tile(
+                    out = out.child(self.grid_tile(
                         item,
                         (ix, col),
                         (x, top + 10. * u, w, w * 1.5),
-                        (glows[col], false),
+                        glows[col],
                         f,
                         cx,
                     ));
@@ -1770,6 +1806,147 @@ impl Library {
             .into_any_element()
     }
 
+    /// A cover of a grid: it keeps its size; the focus is a white ring a little outside it.
+    fn grid_tile(
+        &mut self,
+        item: &Item,
+        (row, col): (usize, usize),
+        (x, y, w, h): (f32, f32, f32, f32),
+        glow: f32,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let Look::Cover(art) = &item.look else {
+            return div().into_any_element();
+        };
+        let radius = (f.corners + 6.) * u;
+        let ring = self.console_focus_color();
+        let picture = self.console_art(art, &item.label, (w, h, radius), cx);
+        let focused = glow > 0.5;
+        let act = item.act.clone();
+        // Each mark in its own colour: a favourite's star is gold.
+        let mark_color = |icon: &str| match icon {
+            "star" => gpui::rgb(0xfbbf24).into(),
+            _ => pal::success(),
+        };
+        div()
+            .id(("console-tile", row * 1000 + col))
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .cursor_pointer()
+            .child(
+                div()
+                    .relative()
+                    .w(px(w))
+                    .h(px(h))
+                    .when(glow > 0.01, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-6. * u))
+                                .left(px(-6. * u))
+                                .w(px(w + 12. * u))
+                                .h(px(h + 12. * u))
+                                .rounded(px(radius + 6. * u))
+                                .border(px(3. * u))
+                                .border_color(ring.opacity(glow))
+                                .shadow(vec![BoxShadow {
+                                    color: ring.opacity(0.22 * glow),
+                                    offset: point(px(0.), px(0.)),
+                                    blur_radius: px(48. * u),
+                                    spread_radius: px(0.),
+                                    inset: false,
+                                }]),
+                        )
+                    })
+                    .child(picture)
+                    .children(item.mark.map(|icon| {
+                        div()
+                            .absolute()
+                            .top(px(12. * u))
+                            .left(px(12. * u))
+                            .size(px(36. * u))
+                            .rounded_full()
+                            .bg(cpal::glass_dark())
+                            .border_1()
+                            .border_color(cpal::glass_line())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(style::icon(icon, 18. * u, mark_color(icon)))
+                    }))
+                    .children(item.tag.map(|tag| {
+                        div()
+                            .absolute()
+                            .left(px(12. * u))
+                            .bottom(px(12. * u))
+                            .px(px(10. * u))
+                            .py(px(5. * u))
+                            .rounded(px(10. * u))
+                            .bg(cpal::glass_dark())
+                            .border_1()
+                            .border_color(cpal::glass_line())
+                            .text_size(px(15. * u))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tag)
+                    }))
+                    .children(item.progress.map(|p| {
+                        div()
+                            .absolute()
+                            .left(px(16. * u))
+                            .right(px(16. * u))
+                            .bottom(px(18. * u))
+                            .h(px(6. * u))
+                            .rounded_full()
+                            .bg(cpal::text().opacity(0.2))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(relative(p.clamp(0.005, 1.)))
+                                    .bg(cpal::text()),
+                            )
+                    })),
+            )
+            .child(
+                div()
+                    .pt(px(14. * u))
+                    .pl(px(4. * u))
+                    .w(px(w))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4. * u))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(20. * u))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if focused {
+                                cpal::text()
+                            } else {
+                                cpal::text_soft()
+                            })
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(16. * u))
+                            .text_color(cpal::muted())
+                            .child(item.sub.clone()),
+                    ),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.console.pad = false;
+                this.console.focus_mut().set(row, col);
+                this.console_do(act.clone(), w, cx);
+            }))
+            .into_any_element()
+    }
+
     /// Takes the focus by mouse, then acts (`over`: on what is over the screen).
     fn console_click(
         &mut self,
@@ -1903,7 +2080,7 @@ impl Library {
                     seg = seg.child(self.console_chip(item, (ix, col), glow, f, cx));
                 }
                 _ => {
-                    rest = rest.child(self.console_pill(item, ("pill", ix, col), glow, f, cx));
+                    rest = rest.child(self.toolbar_button(item, (ix, col), glow, f, cx));
                 }
             }
         }
@@ -1949,12 +2126,17 @@ impl Library {
             (cpal::text(), cpal::muted())
         };
         let act = item.act.clone();
+        let wide = if self.console.screen() == Screen::Library {
+            560.
+        } else {
+            480.
+        };
         div()
             .id(("console-search", row * 1000 + col))
-            .w(px(480. * u))
+            .w(px(wide * u))
             .h(px(64. * u))
             .pl(px(22. * u))
-            .pr(px(14. * u))
+            .pr(px(12. * u))
             .flex()
             .items_center()
             .gap(px(14. * u))
@@ -2010,9 +2192,10 @@ impl Library {
             Look::Pill { icon, on, .. } => (*icon, *on),
             _ => ("circle", false),
         };
-        let color = if focused {
+        // The chosen one is white; the focus is a white edge (on the chosen one, its light).
+        let color = if on {
             cpal::on_focus()
-        } else if on {
+        } else if focused {
             cpal::text()
         } else {
             cpal::text_soft()
@@ -2035,14 +2218,20 @@ impl Library {
                 FontWeight::MEDIUM
             })
             .text_color(color)
-            .map(|d| {
-                if focused {
-                    d.bg(cpal::focus())
-                } else if on {
-                    d.bg(cpal::glass_hi())
-                } else {
-                    d.hover(|h| h.bg(cpal::glass()))
-                }
+            .map(|d| match (on, focused) {
+                (true, true) => d.bg(cpal::focus()).shadow(vec![BoxShadow {
+                    color: cpal::focus().opacity(0.3),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(24. * u),
+                    spread_radius: px(0.),
+                    inset: false,
+                }]),
+                (true, false) => d.bg(cpal::focus()),
+                (false, true) => d
+                    .bg(cpal::glass_hi())
+                    .border(px(2. * u))
+                    .border_color(cpal::focus()),
+                (false, false) => d.hover(|h| h.bg(cpal::glass())),
             })
             // The stores show their marks; the library's filters are words only.
             .when(icon.starts_with("store-"), |d| {
@@ -3224,6 +3413,13 @@ impl Library {
     }
 }
 
+/// A row of the stores one is not logged in to.
+fn is_login(row: &Row) -> bool {
+    row.kind == Kind::Pills
+        && !row.items.is_empty()
+        && row.items.iter().all(|i| matches!(i.act, Act::Login(_)))
+}
+
 /// A row of a game's quick switches.
 fn is_quick(row: &Row) -> bool {
     !row.items.is_empty()
@@ -3248,6 +3444,177 @@ pub(super) fn spaced(text: &str, size: f32, share: f32) -> Div {
 }
 
 impl Library {
+    /// The library and the stores: a toolbar over a grid of covers.
+    fn toolbar_screen(&self) -> bool {
+        matches!(self.console.screen(), Screen::Library | Screen::Stores)
+    }
+
+    /// A button at the right of a toolbar (sorting, adding, only what is installed).
+    fn toolbar_button(
+        &self,
+        item: &Item,
+        (row, col): (usize, usize),
+        glow: f32,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let (icon, on) = match &item.look {
+            Look::Pill { icon, on, .. } => (*icon, *on),
+            _ => ("circle", false),
+        };
+        let focused = glow > 0.5;
+        let color = if focused {
+            cpal::on_focus()
+        } else {
+            cpal::text()
+        };
+        let act = item.act.clone();
+        div()
+            .id(("console-tool", row * 1000 + col))
+            .flex_none()
+            .h(px(64. * u))
+            .pl(px(22. * u))
+            .pr(px(24. * u))
+            .flex()
+            .items_center()
+            .gap(px(10. * u))
+            .rounded_full()
+            .cursor_pointer()
+            .text_size(px(20. * u))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .border_1()
+            .map(|d| {
+                if focused {
+                    d.bg(cpal::focus()).border_color(gpui::transparent_black())
+                } else if on {
+                    d.bg(pal::accent().opacity(0.35))
+                        .border_color(pal::accent())
+                } else {
+                    d.bg(cpal::glass_hi())
+                        .border_color(cpal::glass_line())
+                        .hover(|h| h.bg(cpal::text().opacity(0.22)))
+                }
+            })
+            .child(style::icon(icon, 20. * u, color))
+            .child(item.label.clone())
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.console_click(false, (row, col), act.clone(), w, cx)
+            }))
+            .into_any_element()
+    }
+
+    /// The stores one is not logged in to: one note, and the way to log in to each.
+    fn login_notice(
+        &self,
+        row: &Row,
+        ix: usize,
+        glows: &[f32],
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let u = f.u;
+        let shops: Vec<Shop> = row
+            .items
+            .iter()
+            .filter_map(|i| match i.act {
+                Act::Login(s) => Some(s),
+                _ => None,
+            })
+            .collect();
+        let (icon, text) = match shops.as_slice() {
+            [one] => (
+                super::shops_page::shop_icon(*one),
+                match self.global.language {
+                    arkor_core::Language::Tr => format!("{} hesabına giriş yapılmadı", one.name()),
+                    arkor_core::Language::En => format!("Not logged in to {}", one.name()),
+                },
+            ),
+            _ => (
+                "log-in",
+                self.tr(
+                    "Not logged in to these stores",
+                    "Giriş yapılmamış mağazalar",
+                )
+                .to_string(),
+            ),
+        };
+        let mut note = div()
+            .h(px(60. * u))
+            .pl(px(20. * u))
+            .pr(px(10. * u))
+            .flex()
+            .items_center()
+            .gap(px(16. * u))
+            .rounded_full()
+            .bg(cpal::glass())
+            .border_1()
+            .border_color(cpal::glass_line())
+            .child(style::icon(icon, 22. * u, cpal::text_soft()))
+            .child(
+                div()
+                    .text_size(px(20. * u))
+                    .text_color(cpal::text_soft())
+                    .child(text),
+            );
+        let one = shops.len() == 1;
+        for (col, shop) in shops.into_iter().enumerate() {
+            let focused = glows[col] > 0.5;
+            let color = if focused {
+                cpal::on_focus()
+            } else {
+                cpal::text()
+            };
+            let act = Act::Login(shop);
+            note = note.child(
+                div()
+                    .id(("console-login", ix * 1000 + col))
+                    .h(px(44. * u))
+                    .px(px(18. * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(12. * u))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(18. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .border_1()
+                    .map(|d| {
+                        if focused {
+                            d.bg(cpal::focus()).border_color(gpui::transparent_black())
+                        } else {
+                            d.bg(cpal::glass_hi()).border_color(cpal::glass_line())
+                        }
+                    })
+                    .child(style::icon(
+                        if one {
+                            "log-in"
+                        } else {
+                            super::shops_page::shop_icon(shop)
+                        },
+                        18. * u,
+                        color,
+                    ))
+                    .child(if one {
+                        self.tr("Log in", "Giriş yap").to_string()
+                    } else {
+                        shop.short_name().to_string()
+                    })
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.console_click(false, (ix, col), act.clone(), w, cx)
+                    })),
+            );
+        }
+        div()
+            .absolute()
+            .left(px(f.margin))
+            .top(px(8. * u))
+            .flex()
+            .child(note)
+    }
+
     /// A game's page in the glass look: its buttons under its large title.
     pub(super) fn game_glass(&self) -> bool {
         matches!(self.console.screen(), Screen::Game(_))
