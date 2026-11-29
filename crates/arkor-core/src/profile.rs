@@ -1336,8 +1336,10 @@ fn is_zero(n: &u32) -> bool {
 #[serde(default)]
 pub struct ConsoleTheme {
     pub name: String,
-    /// `shelves` (rows of covers), `grid` (every game in a grid), `spotlight` (the first row
-    /// large), `compact` (small covers, more of them).
+    /// The home's layout: `shelves` (a rail of covers over the game it rests on), `cinema`
+    /// (the game's picture first, the rail at the bottom), `compact` (shelves of small
+    /// covers), `grid` (every game in a grid), `spotlight` (a large card beside a grid),
+    /// `minimal` (a grid on a plain room).
     pub layout: String,
     /// Cover size, in percent of the usual.
     pub cover_scale: u32,
@@ -1363,6 +1365,27 @@ impl Default for ConsoleTheme {
 }
 
 impl ConsoleTheme {
+    /// The home's layouts.
+    pub const LAYOUTS: [&str; 6] = [
+        "shelves",
+        "cinema",
+        "compact",
+        "grid",
+        "spotlight",
+        "minimal",
+    ];
+
+    /// The layout the home uses (themes saved before Cinema and Minimal had their own
+    /// layouts are known by their names).
+    pub fn home_layout(&self) -> &str {
+        match (self.name.as_str(), self.layout.as_str()) {
+            ("Cinema", "shelves") => "cinema",
+            ("Minimal", "grid") => "minimal",
+            (_, l) if Self::LAYOUTS.contains(&l) => l,
+            _ => "shelves",
+        }
+    }
+
     /// The themes Arkor comes with.
     pub fn builtin() -> Vec<ConsoleTheme> {
         let t = |name: &str, layout: &str, cover_scale, corners, focus, hints| ConsoleTheme {
@@ -1379,8 +1402,8 @@ impl ConsoleTheme {
             t("Compact", "compact", 75, 10, None, true),
             t("Grid", "grid", 100, 14, None, true),
             t("Spotlight", "spotlight", 100, 22, Some(0xF5B942), true),
-            t("Cinema", "shelves", 115, 8, Some(0xE8E8E8), false),
-            t("Minimal", "grid", 90, 0, Some(0xFFFFFF), false),
+            t("Cinema", "cinema", 115, 8, Some(0xE8E8E8), false),
+            t("Minimal", "minimal", 90, 0, Some(0xFFFFFF), false),
         ]
     }
 
@@ -1396,7 +1419,7 @@ impl ConsoleTheme {
             .map_err(|e| anyhow::anyhow!("not an Arkor theme: {e}"))?;
         t.cover_scale = t.cover_scale.clamp(50, 200);
         t.corners = t.corners.min(40);
-        if !["shelves", "grid", "spotlight", "compact"].contains(&t.layout.as_str()) {
+        if !Self::LAYOUTS.contains(&t.layout.as_str()) {
             t.layout = "shelves".into();
         }
         if t.name.trim().is_empty() {
@@ -1424,6 +1447,30 @@ mod theme_tests {
         assert_eq!(ConsoleTheme::import(&f).unwrap().layout, "shelves");
         std::fs::write(&f, "nope").unwrap();
         assert!(ConsoleTheme::import(&f).is_err());
+    }
+
+    #[test]
+    fn every_theme_has_its_own_home() {
+        let homes: Vec<String> = ConsoleTheme::builtin()
+            .iter()
+            .map(|t| t.home_layout().to_string())
+            .collect();
+        assert_eq!(
+            homes,
+            [
+                "shelves",
+                "shelves",
+                "compact",
+                "grid",
+                "spotlight",
+                "cinema",
+                "minimal"
+            ]
+        );
+        // Saved before Cinema and Minimal had their own layouts.
+        let mut old = ConsoleTheme::builtin()[5].clone();
+        old.layout = "shelves".into();
+        assert_eq!(old.home_layout(), "cinema");
     }
 }
 

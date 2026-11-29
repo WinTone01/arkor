@@ -508,6 +508,17 @@ impl Item {
     }
 }
 
+/// How the home is laid out (see `ConsoleTheme::layout`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HomeStyle {
+    Rail,
+    Cinema,
+    Compact,
+    Grid,
+    Spotlight,
+    Minimal,
+}
+
 /// How a row is laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -842,6 +853,10 @@ pub(super) struct Console {
     pub(super) awake: Option<(String, std::process::Child)>,
     /// A button held to be sure (A on a pad): what it does, and since when.
     pub(super) hold: Option<(Act, Instant)>,
+    /// The cover the home's focus was on last (the layouts without a rail are about it).
+    pub(super) home_game: Option<String>,
+    /// The picture of the spotlight home's card.
+    pub(super) card: Option<Behind>,
     /// The keyboard shows the games that match as its first row.
     pub(super) found_shown: bool,
     /// Settings' categories asked to be read for their look in the list, and when.
@@ -994,10 +1009,27 @@ impl Library {
         self.t().percent((share * 100.) as u32)
     }
 
-    /// The glass home: one rail of covers at the top, the focused game large below it with
-    /// its buttons. Only with the "shelves" layout; the other layouts keep their own home.
+    /// How the home is laid out, by the console theme.
+    pub(super) fn home_style(&self) -> HomeStyle {
+        match self.console_theme().home_layout() {
+            "cinema" => HomeStyle::Cinema,
+            "compact" => HomeStyle::Compact,
+            "grid" => HomeStyle::Grid,
+            "spotlight" => HomeStyle::Spotlight,
+            "minimal" => HomeStyle::Minimal,
+            _ => HomeStyle::Rail,
+        }
+    }
+
+    /// The home with a rail of covers (at the top, or at the bottom in the cinema).
     pub(super) fn home_glass(&self) -> bool {
-        self.console.screen() == Screen::Home && self.console_theme().layout == "shelves"
+        self.console.screen() == Screen::Home
+            && matches!(self.home_style(), HomeStyle::Rail | HomeStyle::Cinema)
+    }
+
+    /// The row of the home's rail.
+    pub(super) fn rail_row(&self) -> usize {
+        usize::from(self.home_style() == HomeStyle::Cinema)
     }
 
     /// The games on the glass home's rail: what runs, then what was played last, then the
@@ -1028,7 +1060,7 @@ impl Library {
     /// Measures the folder of the game the screen is about, once.
     pub(super) fn console_want_size(&mut self, cx: &mut Context<Self>) {
         let id = match self.console.screen() {
-            Screen::Home if self.home_glass() => self.home_pick().map(|g| g.id.clone()),
+            Screen::Home => self.home_pick().map(|g| g.id.clone()),
             Screen::Game(id) => Some(id),
             _ => None,
         };
@@ -1064,23 +1096,73 @@ impl Library {
         .detach();
     }
 
-    /// The rail's game the home is about: where the rail's focus is, or was left.
+    /// The game the home is about: where the rail's focus is, or was left; in the other
+    /// layouts the cover the focus was on last, else what was played last.
     pub(super) fn home_pick(&self) -> Option<&LibraryGame> {
+        if !matches!(self.home_style(), HomeStyle::Rail | HomeStyle::Cinema) {
+            return self
+                .console
+                .home_game
+                .as_deref()
+                .and_then(|id| self.library.get(id))
+                .filter(|g| !g.hidden)
+                .or_else(|| self.console_recent().first().copied())
+                .or_else(|| self.console_all().first().copied());
+        }
         let rail = self.home_rail();
-        let col = self.console.focus().cols.get(&0).copied().unwrap_or(0);
+        let col = self.console.focus().col_of(self.rail_row());
         rail.get(col.min(rail.len().saturating_sub(1))).copied()
     }
 
+    /// The home's buttons for the game it is about: Play (or Stop), its page and "…".
+    fn home_buttons(&self, g: &LibraryGame) -> Row {
+        let gid = g.game_id().to_string();
+        let play = if self.running.contains_key(&gid) {
+            Item::main(Act::Stop(gid), "square", self.tr("Stop", "Durdur"))
+        } else {
+            Item::main(Act::Play(gid), "play", self.tr("Play", "Oyna"))
+        };
+        Row::new(
+            Kind::Pills,
+            vec![
+                play,
+                Item::pill(
+                    Act::Screen(Screen::Game(g.id.clone())),
+                    "layout-grid",
+                    self.tr("Game page", "Oyun sayfası"),
+                    false,
+                ),
+                self.more_item(&g.id),
+            ],
+        )
+    }
+
     fn home_rows(&self) -> Vec<Row> {
+        let style = self.home_style();
+        // A grid of every game under the buttons (the spotlight's at the right of its card).
+        if matches!(
+            style,
+            HomeStyle::Grid | HomeStyle::Spotlight | HomeStyle::Minimal
+        ) && let Some(g) = self.home_pick()
+        {
+            let items: Vec<Item> = self
+                .console_all()
+                .iter()
+                .map(|g| self.game_item(g))
+                .collect();
+            let mut grid = self.grid(items);
+            if style != HomeStyle::Spotlight
+                && let Some(first) = grid.first_mut()
+            {
+                first.title = Some(self.tr("Library", "Kütüphane").into());
+            }
+            let mut rows = vec![self.home_buttons(g)];
+            rows.extend(grid);
+            return rows;
+        }
         if self.home_glass() {
             let rail = self.home_rail();
             if let Some(g) = self.home_pick() {
-                let gid = g.game_id().to_string();
-                let play = if self.running.contains_key(&gid) {
-                    Item::main(Act::Stop(gid), "square", self.tr("Stop", "Durdur"))
-                } else {
-                    Item::main(Act::Play(gid), "play", self.tr("Play", "Oyna"))
-                };
                 let mut covers: Vec<Item> = rail.iter().map(|g| self.game_item(g)).collect();
                 // The rail ends with the way to every game.
                 covers.push(Item::pill(
@@ -1089,30 +1171,26 @@ impl Library {
                     self.tr("All games", "Tüm oyunlar"),
                     false,
                 ));
-                return vec![
-                    Row::new(Kind::Shelf, covers),
-                    Row::new(
-                        Kind::Pills,
-                        vec![
-                            play,
-                            Item::pill(
-                                Act::Screen(Screen::Game(g.id.clone())),
-                                "layout-grid",
-                                self.tr("Game page", "Oyun sayfası"),
-                                false,
-                            ),
-                            self.more_item(&g.id),
-                        ],
-                    ),
-                ];
+                let rail = Row::new(Kind::Shelf, covers);
+                let buttons = self.home_buttons(g);
+                // The cinema has its buttons over the rail at the bottom.
+                return if style == HomeStyle::Cinema {
+                    vec![buttons, rail]
+                } else {
+                    vec![rail, buttons]
+                };
             }
         }
-        let mut rows = Vec::new();
+        let mut rows: Vec<Row> = self
+            .home_pick()
+            .map(|g| self.home_buttons(g))
+            .into_iter()
+            .collect();
         let mut recent = self.console_recent();
         // What runs comes first.
         recent.sort_by_key(|g| !self.running.contains_key(&g.game_id().to_string()));
         let shelf = |games: &[&LibraryGame]| games.iter().map(|g| self.game_item(g)).collect();
-        if !recent.is_empty() && self.console_theme().layout != "grid" {
+        if !recent.is_empty() {
             rows.push(Row::titled(
                 self.tr("Continue playing", "Oynamaya devam et"),
                 Kind::Shelf,
@@ -1133,23 +1211,11 @@ impl Library {
         }
         let all = self.console_all();
         if !all.is_empty() {
-            let layout = self.console_theme().layout;
-            if matches!(layout.as_str(), "grid" | "spotlight") {
-                // Every game in a grid under its title.
-                let items: Vec<Item> = all.iter().map(|g| self.game_item(g)).collect();
-                let mut grid = self.grid(items);
-                if let Some(first) = grid.first_mut() {
-                    first.title = Some(self.tr("Library", "Kütüphane").into());
-                }
-                rows.extend(grid);
-            } else {
-                let n = if layout == "compact" { 80 } else { 40 };
-                rows.push(Row::titled(
-                    self.tr("Library", "Kütüphane"),
-                    Kind::Shelf,
-                    shelf(&all[..all.len().min(n)]),
-                ));
-            }
+            rows.push(Row::titled(
+                self.tr("Library", "Kütüphane"),
+                Kind::Shelf,
+                shelf(&all[..all.len().min(80)]),
+            ));
         }
         for shop in Shop::ALL {
             let items: Vec<Item> = (0..self.shops.owned(shop).len())
@@ -2390,7 +2456,12 @@ impl Library {
     /// The screen's focus; on the first visit it goes to the games, not to the buttons.
     pub(super) fn console_focus(&mut self, rows: &[Row]) -> &mut Focus {
         let screen = self.console.screen();
-        let start = rows.iter().position(|r| r.kind == Kind::Grid).unwrap_or(0);
+        // The home starts on its covers, not on its buttons.
+        let home = screen == Screen::Home;
+        let start = rows
+            .iter()
+            .position(|r| r.kind == Kind::Grid || (home && r.kind == Kind::Shelf))
+            .unwrap_or(0);
         self.console.focus.entry(screen).or_insert_with(|| Focus {
             row: start,
             ..Focus::default()

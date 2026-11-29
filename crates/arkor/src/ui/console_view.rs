@@ -10,7 +10,9 @@ use gpui::{
     linear_gradient, point, prelude::*, px, relative, svg,
 };
 
-use super::console::{Act, Art, Item, Kind, Look, Nav, Opt, Overlay, Row, Screen, Value};
+use super::console::{
+    Act, Art, HomeStyle, Item, Kind, Look, Nav, Opt, Overlay, Row, Screen, Value,
+};
 use super::cover_art::{self, Size};
 use super::style::{self, cpal, pal};
 use super::{Library, downloads_page, gamepad};
@@ -41,6 +43,10 @@ struct Frame {
     corners: f32,
     /// The glass home: its rail has smaller covers that grow more when focused.
     rail: bool,
+    /// The compact home: shelves of small covers.
+    small: bool,
+    /// The spotlight's grid: closer covers without their names under them.
+    tight: bool,
 }
 
 /// Several lines beside each other: the column in a line's id.
@@ -49,7 +55,7 @@ const LINE_COL: usize = 1_000_000;
 impl Frame {
     /// One tile of a grid, and the gap between two.
     fn tile(&self, cols: usize) -> (f32, f32) {
-        let gap = 26. * self.u;
+        let gap = if self.tight { 14. } else { 26. } * self.u;
         let w = (self.width - gap * (cols.max(1) - 1) as f32) / cols.max(1) as f32;
         (w.floor(), gap)
     }
@@ -60,7 +66,7 @@ impl Frame {
     }
 
     fn shelf_tile(&self) -> (f32, f32) {
-        if self.rail {
+        if self.rail || self.small {
             return (128. * self.u * self.scale, 192. * self.u * self.scale);
         }
         (214. * self.u * self.scale, 321. * self.u * self.scale)
@@ -75,6 +81,7 @@ impl Frame {
         let u = self.u;
         let body = match row.kind {
             Kind::Shelf => self.shelf_tile().1 + 92. * u,
+            Kind::Grid if self.tight => self.tile(cols).0 * 1.5 + 14. * u,
             Kind::Grid => self.tile(cols).0 * 1.5 + 96. * u,
             Kind::Pills => 88. * u,
             Kind::Keys => 78. * u,
@@ -154,8 +161,28 @@ impl Library {
             scale: self.console_theme().cover_scale as f32 / 100.,
             corners: self.console_theme().corners as f32,
             rail: self.home_glass(),
+            small: false,
+            tight: false,
         };
-        self.console.cols = f.cols();
+        let home = self.console.screen() == Screen::Home && self.home_pick().is_some();
+        let style = self.home_style();
+        // The spotlight's grid of four at the right of its card.
+        let spot_grid = home && style == HomeStyle::Spotlight;
+        let bf = if spot_grid {
+            let left = (96. + 1130. + 40.) * u;
+            Frame {
+                margin: left,
+                width: (vw - left - 96. * u).max(200. * u),
+                tight: true,
+                ..f
+            }
+        } else {
+            Frame {
+                small: home && style == HomeStyle::Compact,
+                ..f
+            }
+        };
+        self.console.cols = if spot_grid { 4 } else { f.cols() };
         self.console.unsettled = false;
         if self
             .console
@@ -175,6 +202,23 @@ impl Library {
         // Never lost: what had the focus may be gone.
         self.console_focus(&rows).step(&rows, 0, 0);
         let item = self.focused_item(&rows);
+        // The homes without a rail are about the cover the focus was on last.
+        if self.console.screen() == Screen::Home
+            && !self.home_glass()
+            && let Some(Item {
+                act: Act::Screen(Screen::Game(id)),
+                ..
+            }) = &item
+            && self.console.home_game.as_ref() != Some(id)
+        {
+            self.console.home_game = Some(id.clone());
+            self.console.unsettled = true;
+        }
+        // The spotlight's card shows its game's own picture.
+        self.console.card = match (spot_grid, self.home_pick().map(|g| g.id.clone())) {
+            (true, Some(id)) => self.console_behind(&Art::Game(id), cx),
+            _ => None,
+        };
         self.step_behind(&item, f, cx);
         self.warm_behind(&rows);
         for (at, secs) in [
@@ -206,8 +250,16 @@ impl Library {
         let spot = self.spotlight(&item, f);
         // The glass home's rail sits right under the top bar; its buttons come under the
         // large title (see `console_body`).
-        let top = if f.rail || self.game_glass() {
+        let small_home = home
+            && matches!(
+                style,
+                HomeStyle::Compact | HomeStyle::Grid | HomeStyle::Minimal
+            );
+        let top = if f.rail || self.game_glass() || spot_grid {
             96. * u
+        } else if small_home {
+            // Under the home's small header.
+            292. * u
         } else if self.toolbar_screen() {
             108. * u
         } else if self.console.screen() == Screen::Downloads {
@@ -236,7 +288,7 @@ impl Library {
                     still,
                 ))
                 .into_any_element(),
-            _ => self.console_body(&rows, top, f, cx),
+            _ => self.console_body(&rows, top, bf, cx),
         };
         // The start-up animation: the console comes in when it opens.
         if self.step_console_intro(window) {
@@ -1099,6 +1151,10 @@ impl Library {
                 .child(cover_art::backdrop(b.path.clone(), b.size, 0.).size_full())
         };
         let mut out = div().absolute().inset_0().bg(cpal::bg());
+        // The minimal home: a plain room, no picture.
+        if self.console.screen() == Screen::Home && self.home_style() == HomeStyle::Minimal {
+            return out;
+        }
         if self.console.behind.is_none() {
             out = out.child(super::backdrop::glow(
                 0.78,
@@ -1641,7 +1697,8 @@ impl Library {
     // ---- The focused game, large ----
 
     fn spotlight(&self, item: &Option<Item>, f: Frame) -> Option<Div> {
-        if f.rail || self.game_glass() {
+        let home = self.console.screen() == Screen::Home && self.home_pick().is_some();
+        if f.rail || self.game_glass() || home {
             return self.hero(f);
         }
         let u = f.u;
@@ -1822,9 +1879,27 @@ impl Library {
                 right_y += self.row_h(r, f, cols);
                 continue;
             }
-            // The glass home: its buttons stand under the large title, not under the rail.
-            if f.rail && ix == 1 {
-                y = y.max(688. * u);
+            // The glass home: its buttons stand under the large title, not under the rail
+            // (lower with larger covers); the cinema's buttons over its rail at the bottom.
+            let home = self.console.screen() == Screen::Home;
+            let grew = 192. * (f.scale - 1.) * u;
+            match self.home_style() {
+                HomeStyle::Rail if f.rail && ix == 1 => y = y.max(688. * u + grew),
+                HomeStyle::Cinema if f.rail => {
+                    y = match ix {
+                        0 => 382. * u,
+                        _ => f.vh - 96. * u - (192. * f.scale + 64.) * u - 10. * u - 96. * u,
+                    }
+                }
+                // The spotlight: its buttons in its card, its grid at the right.
+                HomeStyle::Spotlight if home && f.tight => {
+                    y = match ix {
+                        0 => 724. * u,
+                        1 => 22. * u,
+                        _ => y,
+                    }
+                }
+                _ => {}
             }
             // The library and the stores: the toolbar, a store's login under it, the covers.
             if self.toolbar_screen() {
@@ -1851,6 +1926,14 @@ impl Library {
         let h = self.row_h(&rows[row], f, cols);
         let target = match rows[row].kind {
             _ if f.rail || self.game_glass() => 0.,
+            // The spotlight's grid moves under its first row; its buttons stay.
+            _ if f.tight => {
+                if row == 0 {
+                    0.
+                } else {
+                    (ys[row] + h - 852. * u).max(0.)
+                }
+            }
             Kind::Shelf => ys[row],
             _ => ys[row] + h / 2. - view_h * 0.46,
         }
@@ -1910,7 +1993,12 @@ impl Library {
             {
                 out = out.child(self.updates_panel(waiting, (top_y, h), f));
             }
-            let ry = ys[ix] - focus.scroll;
+            // The spotlight's buttons are in its card: they do not move.
+            let ry = if f.tight && ix == 0 {
+                ys[ix]
+            } else {
+                ys[ix] - focus.scroll
+            };
             let rh = self.row_h(r, f, cols);
             // A little more than what is in view, for what grows over its edge.
             if ry > view_h + 78. * u {
@@ -2132,7 +2220,14 @@ impl Library {
                 let mut line = div()
                     .absolute()
                     // In the settings' right column, like their lines.
-                    .left(px(if side == Side::None { f.margin } else { line_x }))
+                    .left(px(if f.tight && ix == 0 {
+                        // In the spotlight's card.
+                        144. * u
+                    } else if side == Side::None {
+                        f.margin
+                    } else {
+                        line_x
+                    }))
                     .top(px(top + 8. * u))
                     .when(side == Side::Inside, |d| {
                         d.w(px(line_w)).flex_wrap().gap_y(px(12. * u))
@@ -2456,34 +2551,36 @@ impl Library {
                             )
                     })),
             )
-            .child(
-                div()
-                    .pt(px(14. * u))
-                    .pl(px(4. * u))
-                    .w(px(w))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4. * u))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(20. * u))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if focused {
-                                cpal::text()
-                            } else {
-                                cpal::text_soft()
-                            })
-                            .child(item.label.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(16. * u))
-                            .text_color(cpal::muted())
-                            .child(item.sub.clone()),
-                    ),
-            )
+            .when(!f.tight, |d| {
+                d.child(
+                    div()
+                        .pt(px(14. * u))
+                        .pl(px(4. * u))
+                        .w(px(w))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4. * u))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(20. * u))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if focused {
+                                    cpal::text()
+                                } else {
+                                    cpal::text_soft()
+                                })
+                                .child(item.label.clone()),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(16. * u))
+                                .text_color(cpal::muted())
+                                .child(item.sub.clone()),
+                        ),
+                )
+            })
             .on_click(cx.listener(move |this, _, w, cx| {
                 this.console.pad = false;
                 this.console.focus_mut().set(row, col);
@@ -5662,13 +5759,16 @@ impl Library {
             _ => return None,
         };
         let mut out = div().absolute().inset_0();
+        let style = if home { Some(self.home_style()) } else { None };
+        // Larger covers push what is under the rail down.
+        let grew = 192. * (f.scale - 1.);
         // The home: under the rail, the name of the game it rests on.
-        if home {
+        if style == Some(HomeStyle::Rail) {
             out = out.child(
                 div()
                     .absolute()
                     .left(px(f.margin))
-                    .top(px(390. * u))
+                    .top(px((390. + grew) * u))
                     .flex()
                     .items_center()
                     .gap(px(12. * u))
@@ -5727,6 +5827,13 @@ impl Library {
             )
         };
         let long = g.name.chars().count() > 22;
+        // The size of the name, and whether it is kept to one line (the small headers).
+        let (title, one_line) = match style {
+            Some(HomeStyle::Compact | HomeStyle::Minimal) => (56., true),
+            Some(HomeStyle::Grid) => (64., true),
+            Some(HomeStyle::Spotlight) => (if long { 56. } else { 80. }, false),
+            _ => (if long { 72. } else { 104. }, false),
+        };
         let mut meta = div().flex().items_center().gap(px(22. * u));
         for (icon, text) in self.hero_meta(&g.id) {
             meta = meta.child(
@@ -5739,36 +5846,100 @@ impl Library {
             );
         }
         // The block grows upwards from where its buttons are.
-        let (top, bottom) = if home { (430., 764.) } else { (120., 598.) };
-        Some(
-            out.child(
+        let (top, bottom) = match style {
+            Some(HomeStyle::Rail) => (430. + grew, 764. + grew),
+            Some(HomeStyle::Cinema) => (120., 470.),
+            Some(HomeStyle::Compact | HomeStyle::Grid | HomeStyle::Minimal) => (100., 276.),
+            // In the spotlight's card, over its buttons.
+            Some(HomeStyle::Spotlight) => (160., 800.),
+            None => (120., 598.),
+        };
+        let left = if style == Some(HomeStyle::Spotlight) {
+            144.
+        } else {
+            f.margin / u
+        };
+        let block = div()
+            .absolute()
+            .left(px(left * u))
+            .top(px(top * u))
+            .w(px((1040. * u).min(f.width)))
+            .h(px((bottom - top) * u))
+            .flex()
+            .flex_col()
+            .justify_end()
+            .gap(px(16. * u))
+            .children(over)
+            .child(
+                div()
+                    .text_size(px(title * u))
+                    .line_height(relative(1.2))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .text_color(cpal::text())
+                    .map(|d| {
+                        if one_line {
+                            d.truncate()
+                        } else {
+                            d.line_clamp(2)
+                        }
+                    })
+                    .child(g.name.clone()),
+            )
+            .child(
+                meta.text_size(px(22. * u))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(cpal::text_soft()),
+            );
+        if style == Some(HomeStyle::Spotlight) {
+            out = out.child(self.spotlight_card(f));
+        }
+        Some(out.child(block))
+    }
+
+    /// The spotlight home's card: the game's picture in a large frame lit by the focus
+    /// colour; its name and buttons lie on it.
+    fn spotlight_card(&self, f: Frame) -> Div {
+        let u = f.u;
+        let ring = self.console_focus_color();
+        let radius = f.corners * u;
+        let room = gpui::Hsla::from(gpui::rgb(0x05080d));
+        div()
+            .absolute()
+            .left(px(96. * u))
+            .top(px(128. * u))
+            .w(px(1130. * u))
+            .h(px(820. * u))
+            .rounded(px(radius))
+            .bg(room)
+            .border(px(4. * u))
+            .border_color(ring)
+            .shadow(vec![BoxShadow {
+                color: ring.opacity(0.25),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(48. * u),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+            .overflow_hidden()
+            .children(self.console.card.as_ref().map(|b| {
                 div()
                     .absolute()
-                    .left(px(f.margin))
-                    .top(px(top * u))
-                    .w(px((1180. * u).min(f.width)))
-                    .h(px((bottom - top) * u))
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .gap(px(16. * u))
-                    .children(over)
-                    .child(
-                        div()
-                            .text_size(px(if long { 72. } else { 104. } * u))
-                            .line_height(relative(1.2))
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .text_color(cpal::text())
-                            .line_clamp(2)
-                            .child(g.name.clone()),
-                    )
-                    .child(
-                        meta.text_size(px(22. * u))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cpal::text_soft()),
-                    ),
-            ),
-        )
+                    .inset_0()
+                    .child(cover_art::backdrop(b.path.clone(), b.size, radius).size_full())
+            }))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(560. * u))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(room.opacity(0.), 0.),
+                        linear_color_stop(room.opacity(0.95), 1.),
+                    )),
+            )
     }
 
     /// One cover of the glass home's rail; `big` is how far it has grown (the game the
@@ -5786,7 +5957,8 @@ impl Library {
         let (w, h) = f.shelf_tile();
         let (cw, ch) = (w + 32. * u * big, h + 48. * u * big);
         let pad = 8. * u * big;
-        let radius = (21.33 + 2.67 * big) * u;
+        // The theme's corners (14 is the design's 21.3 on the rail's covers).
+        let radius = (f.corners * 1.524 + 2.67 * big) * u;
         let focused = glow > 0.5;
         let picture = match &item.look {
             Look::Cover(art) => self.console_art(art, &item.label, (cw, ch, radius), cx),
