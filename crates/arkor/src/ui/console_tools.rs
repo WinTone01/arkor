@@ -198,7 +198,7 @@ impl Library {
             if checking {
                 self.tr("Looking for updates…", "Güncellemeler aranıyor…")
             } else {
-                self.tr("Look for updates", "Güncellemeleri denetle")
+                self.tr("Check", "Denetle")
             },
             false,
         )];
@@ -218,10 +218,10 @@ impl Library {
                 ),
             );
         }
-        let mut row = Row::new(Kind::Pills, pills);
-        row.title = Some(self.tr("Updates", "Güncellemeler").into());
-        rows.push(row);
-        rows.push(self.console_arkor_row());
+        // Arkor and what has an update, then the buttons under them.
+        let mut arkor = self.console_arkor_row();
+        arkor.title = Some(self.tr("Updates", "Güncellemeler").into());
+        rows.push(arkor);
         for u in waiting {
             let value = if u.latest.is_empty() {
                 self.tr("Update", "Güncelle").to_string()
@@ -235,6 +235,7 @@ impl Library {
                 Value::Text(value),
             ));
         }
+        rows.push(Row::new(Kind::Pills, pills));
         for (n, t) in self.installed_things().into_iter().enumerate() {
             let mut row = self.line(Act::ToolMenu(t.id.clone()), t.icon, &t.title, Value::None);
             row.items[0].sub = t.detail.clone();

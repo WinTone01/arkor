@@ -208,6 +208,8 @@ impl Library {
             96. * u
         } else if self.toolbar_screen() {
             108. * u
+        } else if self.console.screen() == Screen::Downloads {
+            116. * u
         } else if let Some(t) = self.side_top() {
             t * u
         } else if spot.is_some() {
@@ -1362,7 +1364,23 @@ impl Library {
         let cols = self.console.cols;
         let mut ys = Vec::with_capacity(rows.len());
         let mut y = 12. * u;
+        // Downloads: what downloads at the left, the updates in a panel at the right.
+        let split = (self.console.screen() == Screen::Downloads)
+            .then(|| updates_start(rows))
+            .flatten();
+        let mut right_y = 12. * u + 118. * u;
         for (ix, r) in rows.iter().enumerate() {
+            if let Some(split) = split
+                && ix >= split
+            {
+                if ix > split && rows[ix - 1].kind == Kind::Pills && r.title.is_some() {
+                    // Under the panel (its buttons and its edge).
+                    right_y += 28. * u;
+                }
+                ys.push(right_y);
+                right_y += self.row_h(r, f, cols);
+                continue;
+            }
             // The glass home: its buttons stand under the large title, not under the rail.
             if f.rail && ix == 1 {
                 y = y.max(688. * u);
@@ -1385,7 +1403,7 @@ impl Library {
             ys.push(y);
             y += self.row_h(r, f, cols);
         }
-        let total = y + 20. * u;
+        let total = y.max(right_y * f32::from(split.is_some() as u8)) + 20. * u;
         let mut focus = self.console.focus();
         let row = focus.row.min(rows.len() - 1);
         // A shelf comes to the top; everything else is kept around the middle.
@@ -1430,7 +1448,26 @@ impl Library {
             // On under the footer.
             .h(px(view_h + above + if list { 0. } else { 78. * u }))
             .overflow_hidden();
+        // The updates' panel, under its lines: from its title to its buttons.
+        let panel = split.map(|split| {
+            let end = rows[split..]
+                .iter()
+                .position(|r| r.kind == Kind::Pills)
+                .map_or(rows.len() - 1, |p| split + p);
+            let top_y = ys[split] - 118. * u - focus.scroll + above;
+            let bottom = ys[end] + self.row_h(&rows[end], f, cols) + 28. * u - focus.scroll + above;
+            let waiting = rows[split..end]
+                .iter()
+                .filter(|r| r.items.iter().any(|i| matches!(i.act, Act::Queue(_))))
+                .count();
+            (split, end, waiting, top_y, bottom - top_y)
+        });
         for (ix, r) in rows.iter().enumerate() {
+            if let Some((split, _, waiting, top_y, h)) = panel
+                && ix == split
+            {
+                out = out.child(self.updates_panel(waiting, (top_y, h), f));
+            }
             let ry = ys[ix] - focus.scroll;
             let rh = self.row_h(r, f, cols);
             // A little more than what is in view, for what grows over its edge.
@@ -1467,9 +1504,24 @@ impl Library {
             let alone = |r: &Row| r.items.first().is_some_and(is_accent);
             let first = ix == 0 || r.title.is_some() || alone(r) || line(ix - 1).is_none_or(alone);
             let last = line(ix + 1).is_none_or(|n| n.title.is_some() || alone(n)) || alone(r);
+            let right = split.is_some_and(|s| ix >= s);
+            // The updates' lines are one group in their panel.
+            let (first, last) = match panel {
+                Some((split, end, ..)) if (split..=end).contains(&ix) => (ix == split, ix == end),
+                _ => (first, last),
+            };
             out = out.child(
-                self.console_row(r, ix, (ry + above, rh), shelf, &glows, (first, last), f, cx)
-                    .opacity(fade),
+                self.console_row(
+                    r,
+                    ix,
+                    (ry + above, rh),
+                    shelf,
+                    &glows,
+                    (first, last, right),
+                    f,
+                    cx,
+                )
+                .opacity(fade),
             );
         }
         // The library: how many games it shows, over them.
@@ -1505,7 +1557,7 @@ impl Library {
         (y, h): (f32, f32),
         shelf: f32,
         glows: &[f32],
-        (first, last): (bool, bool),
+        (first, last, right): (bool, bool, bool),
         f: Frame,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -1536,6 +1588,9 @@ impl Library {
                     .child(title.clone()),
             );
             top = 64. * u;
+        }
+        if self.console.screen() == Screen::Downloads {
+            return self.download_row(out, row, ix, glows, (first, last, right), f, cx);
         }
         // A game's quick switches: a quiet row of small buttons under a line.
         if is_quick(row) {
@@ -2341,9 +2396,10 @@ impl Library {
                 Art::File(_, false) => (72. * u, 72. * u),
                 // A download's card shows its cover larger (2:3, as covers are).
                 _ if card => (80. * u, 120. * u),
+                _ if grouped => (48. * u, 72. * u),
                 _ => (60. * u, 80. * u),
             };
-            self.console_art(a, "", (w, h, 10. * u), cx)
+            self.console_art(a, "", (w, h, if grouped { 8. } else { 10. } * u), cx)
         });
         let value = match value {
             Value::None => None,
@@ -2352,6 +2408,19 @@ impl Library {
             Value::Text(t) if rail && matches!(self.console.screen(), Screen::GameSettings(_)) => {
                 Some(on_badge(t.clone(), focused, u).into_any_element())
             }
+            // In a group a cover takes the icon's place; the icon goes with the value.
+            Value::Text(t) if grouped && art.is_some() => Some(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8. * u))
+                    .text_size(px(19. * u))
+                    .text_color(if focused { soft } else { cpal::text_soft() })
+                    .child(style::icon(icon, 18. * u, soft))
+                    .child(div().max_w(px(520. * u)).truncate().child(t.clone()))
+                    .into_any_element(),
+            ),
             Value::Text(t) => Some(
                 div()
                     .flex_none()
@@ -3652,10 +3721,546 @@ pub(super) fn spaced(text: &str, size: f32, share: f32) -> Div {
     out
 }
 
+/// Where the updates begin among the downloads' rows (Arkor's own line).
+fn updates_start(rows: &[Row]) -> Option<usize> {
+    rows.iter().position(|r| {
+        r.kind == Kind::Line
+            && r.items.first().is_some_and(|i| {
+                i.label.starts_with("Arkor ")
+                    && matches!(
+                        i.act,
+                        Act::CheckArkor | Act::AskArkor | Act::UpdateArkor | Act::Nothing
+                    )
+            })
+    })
+}
+
+impl Library {
+    /// A line of the updates' panel: Arkor, or something that has an update.
+    fn is_update_line(&self, r: &Row) -> bool {
+        r.kind == Kind::Line
+            && r.items.first().is_some_and(|i| {
+                matches!(i.act, Act::Queue(_))
+                    || (i.label.starts_with("Arkor ")
+                        && matches!(
+                            i.act,
+                            Act::CheckArkor | Act::AskArkor | Act::UpdateArkor | Act::Nothing
+                        ))
+            })
+    }
+
+    /// The panel of updates: its title and how many are ready (its lines come over it).
+    fn updates_panel(&self, waiting: usize, (y, h): (f32, f32), f: Frame) -> Div {
+        let u = f.u;
+        div()
+            .absolute()
+            .left(px(f.margin + f.width - 600. * u))
+            .top(px(y))
+            .w(px(600. * u))
+            .h(px(h))
+            .p(px(28. * u))
+            .flex()
+            .flex_col()
+            .gap(px(18. * u))
+            .rounded(px(32. * u))
+            .bg(cpal::glass())
+            .border_1()
+            .border_color(cpal::glass_line())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12. * u))
+                    .child(style::icon("circle-arrow-up", 26. * u, cpal::text()))
+                    .child(
+                        div()
+                            .text_size(px(26. * u))
+                            .font_weight(FontWeight::BOLD)
+                            .child(self.tr("Updates", "Güncellemeler")),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(19. * u))
+                    .text_color(cpal::muted())
+                    .child(match (waiting, self.global.language) {
+                        (0, arkor_core::Language::Tr) => "Her şey güncel".to_string(),
+                        (0, arkor_core::Language::En) => "Everything is up to date".to_string(),
+                        (n, arkor_core::Language::Tr) => format!("{n} güncelleme hazır"),
+                        (1, arkor_core::Language::En) => "1 update is ready".to_string(),
+                        (n, arkor_core::Language::En) => format!("{n} updates are ready"),
+                    }),
+            )
+    }
+
+    /// One row of the downloads screen.
+    #[allow(clippy::too_many_arguments)]
+    fn download_row(
+        &mut self,
+        mut out: Div,
+        row: &Row,
+        ix: usize,
+        glows: &[f32],
+        (first, last, right): (bool, bool, bool),
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let u = f.u;
+        let left_w = f.width - 628. * u;
+        let (x, w) = if right {
+            (f.margin + f.width - 600. * u, 600. * u)
+        } else {
+            (f.margin, left_w)
+        };
+        let mut top = 0.;
+        if let Some(title) = row.title.as_ref().filter(|_| !self.is_update_line(row)) {
+            out = out.child(
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(32. * u))
+                    .text_size(px(24. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.clone()),
+            );
+            top = 76. * u;
+        }
+        let place = |d: AnyElement, y: f32, x: f32, w: f32, h: f32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .child(d)
+        };
+        // The updates' panel: its lines, and its buttons.
+        if right && self.is_update_line(row) {
+            let item = &row.items[0];
+            let line = self.update_line(item, ix, glows[0], f, cx);
+            out = out.child(place(line, 0., x + 28. * u, w - 56. * u, 56. * u));
+            if !last {
+                out = out.child(
+                    div()
+                        .absolute()
+                        .left(px(x + 28. * u))
+                        .top(px(74. * u))
+                        .w(px(w - 56. * u))
+                        .h(px(1.))
+                        .bg(cpal::glass_line()),
+                );
+            }
+            return out;
+        }
+        if row.kind == Kind::Pills
+            && row
+                .items
+                .iter()
+                .all(|i| matches!(i.look, Look::Pill { .. }))
+        {
+            let mut line = div().flex().items_center().gap(px(10. * u));
+            for (col, item) in row.items.iter().enumerate() {
+                line = line.child(self.toolbar_button(item, (ix, col), glows[col], f, cx));
+            }
+            return out.child(
+                div()
+                    .absolute()
+                    .left(px(x + if right { 28. * u } else { 0. }))
+                    .top(px(top))
+                    .child(line),
+            );
+        }
+        // What is done: small cards side by side.
+        if row.kind == Kind::Pills {
+            let mut line = div().flex().items_center().gap(px(14. * u));
+            for (col, item) in row.items.iter().enumerate() {
+                line = line.child(self.done_chip(item, (ix, col), glows[col], f, cx));
+            }
+            return out.child(div().absolute().left(px(x)).top(px(top)).child(line));
+        }
+        let Some(item) = row.items.first() else {
+            return out;
+        };
+        // Something downloading: a large card.
+        if item.progress.is_some() {
+            let card = self.download_card(item, ix, glows[0], f, cx);
+            return out.child(place(card, top, x, w, 260. * u));
+        }
+        // What waits, one group; what is installed, a card each.
+        let style_ = if matches!(item.act, Act::ToolMenu(_)) {
+            LineStyle::Card
+        } else {
+            LineStyle::Group(first, last)
+        };
+        let line_h = if style_ == LineStyle::Card { 80. } else { 96. } * u;
+        let line = self.console_line_as(item, ("line", ix), glows[0], style_, f, cx);
+        out.child(place(line, top, x, w, line_h))
+    }
+
+    /// A line of the updates' panel: the name, and from which version to which.
+    fn update_line(
+        &self,
+        item: &Item,
+        ix: usize,
+        glow: f32,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let focused = glow > 0.5;
+        let value = match &item.look {
+            Look::Line {
+                value: Value::Text(t) | Value::Choice(t),
+                ..
+            } => t.clone(),
+            _ => String::new(),
+        };
+        let act = item.act.clone();
+        div()
+            .id(("console-update", ix))
+            .size_full()
+            .px(px(14. * u))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(16. * u))
+            .rounded(px(16. * u))
+            .cursor_pointer()
+            .when(focused, |d| d.bg(cpal::focus()))
+            .when(!focused, |d| d.hover(|h| h.bg(cpal::glass())))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(21. * u))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if focused {
+                        cpal::on_focus()
+                    } else {
+                        cpal::text()
+                    })
+                    .child(item.label.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(18. * u))
+                    .text_color(if focused {
+                        cpal::on_focus().opacity(0.7)
+                    } else {
+                        cpal::text_soft()
+                    })
+                    .child(value),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.console_click(false, (ix, 0), act.clone(), w, cx)
+            }))
+            .into_any_element()
+    }
+
+    /// Something that is done downloading: a small card with its cover and when.
+    fn done_chip(
+        &mut self,
+        item: &Item,
+        (row, col): (usize, usize),
+        glow: f32,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let focused = glow > 0.5;
+        let (icon, art) = match &item.look {
+            Look::Line { icon, art, .. } => (*icon, art.clone()),
+            _ => ("circle-check", None),
+        };
+        let picture = art.map(|a| self.console_art(&a, "", (32. * u, 48. * u, 6. * u), cx));
+        let ok = icon == "circle-check";
+        let act = item.act.clone();
+        div()
+            .id(("console-done", row * 1000 + col))
+            .h(px(72. * u))
+            .pl(px(14. * u))
+            .pr(px(20. * u))
+            .flex()
+            .items_center()
+            .gap(px(14. * u))
+            .rounded(px(20. * u))
+            .cursor_pointer()
+            .border_1()
+            .map(|d| {
+                if focused {
+                    d.bg(cpal::focus()).border_color(gpui::transparent_black())
+                } else {
+                    d.bg(cpal::glass()).border_color(cpal::glass_line())
+                }
+            })
+            .children(picture)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .max_w(px(260. * u))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(19. * u))
+                            .text_color(if focused {
+                                cpal::on_focus()
+                            } else {
+                                cpal::text()
+                            })
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(15. * u))
+                            .text_color(if focused {
+                                cpal::on_focus().opacity(0.6)
+                            } else {
+                                cpal::muted()
+                            })
+                            .child(item.sub.clone()),
+                    ),
+            )
+            .child(style::icon(
+                icon,
+                20. * u,
+                if ok {
+                    gpui::rgb(0x34d399).into()
+                } else {
+                    pal::danger()
+                },
+            ))
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.console_click(false, (row, col), act.clone(), w, cx)
+            }))
+            .into_any_element()
+    }
+
+    /// What downloads now: a card with its cover, how far it is, and its buttons.
+    fn download_card(
+        &mut self,
+        item: &Item,
+        ix: usize,
+        glow: f32,
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let focused = glow > 0.5;
+        let p = item.progress.unwrap_or(0.);
+        // The bar glides to where it is, however rarely that is known.
+        let at = {
+            let at = self.console.bars.entry(item.label.clone()).or_insert(p);
+            if f.still || p < *at {
+                *at = p;
+            }
+            *at += (p - *at) * f.ease * 0.22;
+            if p - *at > 0.0005 {
+                self.console.unsettled = true;
+            } else {
+                *at = p;
+            }
+            *at
+        };
+        let art = match &item.look {
+            Look::Line { art, .. } => art.clone(),
+            _ => None,
+        };
+        let picture = art
+            .as_ref()
+            .map(|a| self.console_art(a, &item.label, (130. * u, 195. * u, 16. * u), cx));
+        // "Downloading · Steam".
+        let (word, store) = match &item.act {
+            Act::SteamMoveMenu => (self.tr("MOVING", "TAŞINIYOR"), Some("STEAM".to_string())),
+            Act::SteamDownload(_) => (
+                self.tr("DOWNLOADING", "İNDİRİLİYOR"),
+                Some("STEAM".to_string()),
+            ),
+            Act::DownloadMenu(key) => (
+                self.tr("DOWNLOADING", "İNDİRİLİYOR"),
+                arkor_launch::shops::parse_key(key).map(|(s, _, _)| s.short_name().to_uppercase()),
+            ),
+            _ => (self.tr("DOWNLOADING", "İNDİRİLİYOR"), None),
+        };
+        let eyebrow = match store {
+            Some(s) => format!("{word} · {s}"),
+            None => word.to_string(),
+        };
+        // Its buttons (with the mouse; the pad's A opens the same choices, X cancels).
+        let buttons: Vec<(&'static str, &'static str, Act)> = match &item.act {
+            Act::DownloadMenu(key) => vec![
+                (
+                    "pause",
+                    self.tr("Pause", "Duraklat"),
+                    Act::Download(key.clone()),
+                ),
+                (
+                    "x",
+                    self.tr("Cancel", "İptal et"),
+                    Act::CancelDownload(key.clone()),
+                ),
+            ],
+            Act::SteamDownload(appid) => vec![(
+                "ellipsis",
+                self.tr("Options", "Seçenekler"),
+                Act::SteamDownload(*appid),
+            )],
+            Act::SteamMoveMenu => vec![(
+                "x",
+                self.tr("Stop moving", "Taşımayı durdur"),
+                Act::SteamMoveCancel,
+            )],
+            _ => Vec::new(),
+        };
+        let percent = match &item.look {
+            Look::Line {
+                value: Value::Text(t),
+                ..
+            } => t.clone(),
+            _ => self.percent(p),
+        };
+        let accent = pal::accent_light();
+        let mut row_buttons = div().flex().items_center().gap(px(10. * u));
+        for (n, (icon, label, act)) in buttons.into_iter().enumerate() {
+            row_buttons = row_buttons.child(
+                div()
+                    .id(("console-dl-button", ix * 10 + n))
+                    .h(px(48. * u))
+                    .px(px(20. * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(12. * u))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(cpal::glass_hi())
+                    .border_1()
+                    .border_color(cpal::glass_line())
+                    .hover(|h| h.bg(cpal::text().opacity(0.22)))
+                    .text_size(px(18. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(style::icon(icon, 18. * u, cpal::text()))
+                    .child(label)
+                    .on_click(
+                        cx.listener(move |this, _, w, cx| this.console_do(act.clone(), w, cx)),
+                    ),
+            );
+        }
+        let act = item.act.clone();
+        div()
+            .id(("console-dl", ix))
+            .size_full()
+            .py(px(32. * u))
+            .pl(px(32. * u))
+            .pr(px(36. * u))
+            .flex()
+            .items_center()
+            .gap(px(36. * u))
+            .rounded(px(32. * u))
+            .cursor_pointer()
+            .map(|d| {
+                if focused {
+                    d.bg(cpal::glass_hi())
+                        .border(px(3. * u))
+                        .border_color(cpal::focus())
+                } else {
+                    d.bg(cpal::glass())
+                        .border_1()
+                        .border_color(cpal::glass_line())
+                }
+            })
+            .children(picture)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10. * u))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10. * u))
+                            .child(div().size(px(9. * u)).rounded_full().bg(accent))
+                            .child(
+                                spaced(&eyebrow, 15. * u, 0.1)
+                                    .text_size(px(15. * u))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(accent),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(40. * u))
+                            .font_weight(FontWeight::BOLD)
+                            .child(item.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(16. * u))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .max_w(px(700. * u))
+                                    .h(px(10. * u))
+                                    .rounded_full()
+                                    .bg(cpal::text().opacity(0.2))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .rounded_full()
+                                            .w(relative(at.clamp(0.005, 1.)))
+                                            .bg(style::accent_gradient()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(26. * u))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(percent),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(19. * u))
+                            .text_color(cpal::muted())
+                            .child(item.sub.clone()),
+                    )
+                    .child(row_buttons),
+            )
+            .on_click(cx.listener(move |this, _, w, cx| {
+                this.console_click(false, (ix, 0), act.clone(), w, cx)
+            }))
+            .into_any_element()
+    }
+}
+
 impl Library {
     /// How tall a row is: the settings' lines are packed into groups.
     fn row_h(&self, r: &Row, f: Frame, cols: usize) -> f32 {
         let u = f.u;
+        if self.console.screen() == Screen::Downloads {
+            let head = if r.title.is_some() { 76. } else { 0. };
+            let item = r.items.first();
+            let card = item.is_some_and(|i| i.progress.is_some());
+            return u * match r.kind {
+                // The updates' lines and buttons, in their panel.
+                _ if self.is_update_line(r) => 93.,
+                Kind::Pills if r.items.iter().any(|i| matches!(i.look, Look::Line { .. })) => {
+                    head + 72.
+                }
+                Kind::Pills => 56.,
+                Kind::Line if card => head + 292.,
+                Kind::Line if item.is_some_and(|i| matches!(i.act, Act::ToolMenu(_))) => head + 92.,
+                _ => head + 96.,
+            };
+        }
         match self.side_kind() {
             Side::List if r.kind == Kind::Line => 60. * u,
             Side::Inside if r.kind == Kind::Line => {

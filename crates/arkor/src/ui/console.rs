@@ -1418,6 +1418,7 @@ impl Library {
                 .map(|i| self.steam_row(i)),
         );
         // Then what waits, in its order: Steam's queue, Arkor's queue.
+        let queued = rows.len();
         rows.extend(
             steam
                 .iter()
@@ -1447,31 +1448,38 @@ impl Library {
             }
             rows.push(Row::new(Kind::Line, vec![item]));
         }
-        if let Some(first) = rows.first_mut() {
-            first.title = Some(self.tr("Downloads", "İndirilenler").into());
+        if let Some(first) = rows.get_mut(queued) {
+            first.title = Some(self.tr("In queue", "Sırada").into());
         }
+        // What is done: small cards side by side.
         let now = arkor_core::stats::now();
-        for (n, f) in downloads::history().into_iter().take(8).enumerate() {
-            let mut item = Item::line(
-                Act::Nothing,
-                if f.ok { "circle-check" } else { "circle-x" },
-                f.label.clone(),
-                Value::Text(super::game_page::ago(
-                    now.saturating_sub(f.at),
-                    self.global.language,
-                )),
-            );
-            if !f.ok {
-                item.sub = f.report.clone();
-            }
-            if let Look::Line { art: a, .. } = &mut item.look {
-                *a = art(&f.key);
-            }
-            let mut row = Row::new(Kind::Line, vec![item]);
-            if n == 0 {
-                row.title = Some(self.tr("Completed", "Tamamlananlar").into());
-            }
-            rows.push(row);
+        let done: Vec<Item> = downloads::history()
+            .into_iter()
+            .take(6)
+            .map(|f| {
+                let mut item = Item::line(
+                    Act::Nothing,
+                    if f.ok { "circle-check" } else { "circle-x" },
+                    f.label.clone(),
+                    Value::None,
+                );
+                item.sub = if f.ok {
+                    super::game_page::ago(now.saturating_sub(f.at), self.global.language)
+                } else {
+                    f.report.clone()
+                };
+                if let Look::Line { art: a, .. } = &mut item.look {
+                    *a = art(&f.key);
+                }
+                item
+            })
+            .collect();
+        if !done.is_empty() {
+            rows.push(Row::titled(
+                self.tr("Completed", "Tamamlananlar"),
+                Kind::Pills,
+                done,
+            ));
         }
         rows.extend(self.console_tool_rows());
         rows
