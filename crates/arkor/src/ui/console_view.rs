@@ -1180,8 +1180,10 @@ impl Library {
                     })),
             );
         }
-        // A round glass button.
-        let round = |id: &'static str, icon: &'static str| {
+        // A round glass button; white when the focus is up on it.
+        let top = self.console.top;
+        let round = |id: &'static str, icon: &'static str, n: usize| {
+            let focused = top == Some(n);
             div()
                 .id(id)
                 .size(px(52. * u))
@@ -1189,12 +1191,34 @@ impl Library {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(cpal::glass())
                 .border_1()
-                .border_color(cpal::glass_line())
                 .cursor_pointer()
-                .hover(|h| h.bg(cpal::glass_hi()))
-                .child(style::icon(icon, 22. * u, cpal::text()))
+                .map(|d| {
+                    if focused {
+                        d.bg(cpal::focus())
+                            .border_color(gpui::transparent_black())
+                            .shadow(vec![BoxShadow {
+                                color: cpal::focus().opacity(0.3),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(24. * u),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                    } else {
+                        d.bg(cpal::glass())
+                            .border_color(cpal::glass_line())
+                            .hover(|h| h.bg(cpal::glass_hi()))
+                    }
+                })
+                .child(style::icon(
+                    icon,
+                    22. * u,
+                    if focused {
+                        cpal::on_focus()
+                    } else {
+                        cpal::text()
+                    },
+                ))
         };
         let mut right = div()
             .flex()
@@ -1203,17 +1227,17 @@ impl Library {
             .text_size(px(23. * u))
             .text_color(cpal::text_soft())
             .child(
-                round("console-find", "search").on_click(cx.listener(|this, _, w, cx| {
+                round("console-find", "search", 0).on_click(cx.listener(|this, _, w, cx| {
                     this.console.pad = false;
                     this.nav(Nav::Search, w, cx)
                 })),
             )
-            .child(round("console-settings", "settings").on_click(cx.listener(
-                |this, _, _, cx| {
+            .child(
+                round("console-settings", "settings", 1).on_click(cx.listener(|this, _, _, cx| {
                     this.shops.game = None;
                     this.console_open(Screen::Settings, cx)
-                },
-            )));
+                })),
+            );
         // A newer Arkor.
         if let Some(r) = &self.app_update.available
             && !self.app_update.installing
@@ -1730,7 +1754,8 @@ impl Library {
         *self.console.focus_mut() = focus.clone();
         self.console.unsettled |= moving;
 
-        let over = self.console.overlay.is_some();
+        // The focus is up on the top bar: nothing below has it.
+        let over = self.console.overlay.is_some() || self.console.top.is_some();
         let grown = if f.still {
             1.
         } else {

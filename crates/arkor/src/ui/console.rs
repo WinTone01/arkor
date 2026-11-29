@@ -834,6 +834,8 @@ pub(super) struct Console {
     pub(super) trimmed: Option<Instant>,
     /// How big library games' folders are (`None` while it is measured, or unknown).
     pub(super) sizes: HashMap<String, Option<u64>>,
+    /// The focus is up on the top bar's buttons: search (0) or the settings (1).
+    pub(super) top: Option<usize>,
 }
 
 impl Console {
@@ -2810,6 +2812,7 @@ impl Library {
 
     /// Opens a screen: a section, or something on top of the one that is open.
     pub(super) fn console_open(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.console.top = None;
         let same = self.console.screen() == screen;
         if Screen::TABS.contains(&screen) {
             self.console.stack = vec![screen.clone()];
@@ -2852,11 +2855,19 @@ impl Library {
             Screen::SettingsCat(c) if super::console_system::sys_cat(*c) => {
                 self.sys_opened(*c, cx);
             }
-            // Its list says how they stand.
+            // Its list says how they stand, and a look at each shows its lines.
             Screen::Settings => {
                 use super::console_settings::AppCat;
-                for c in [AppCat::Network, AppCat::Sound, AppCat::Power] {
-                    self.sys_load(c, cx);
+                for c in [
+                    AppCat::Network,
+                    AppCat::Bluetooth,
+                    AppCat::Sound,
+                    AppCat::Display,
+                    AppCat::Power,
+                ] {
+                    if c != AppCat::Display || arkor_launch::system::has("kscreen-doctor") {
+                        self.sys_load(c, cx);
+                    }
                 }
             }
             Screen::AddGames => self.add_opened(cx),
@@ -2891,6 +2902,7 @@ impl Library {
     }
 
     pub(super) fn console_back(&mut self, cx: &mut Context<Self>) {
+        self.console.top = None;
         if self.shops.login.is_some() {
             self.close_shop_windows(cx);
             return;
@@ -3151,6 +3163,40 @@ impl Library {
             }
             return;
         }
+        // Up on the top bar: search and the settings.
+        if self.console.overlay.is_none()
+            && let Some(at) = self.console.top
+        {
+            match nav {
+                Nav::Left | Nav::Right => {
+                    let to = usize::from(nav == Nav::Right);
+                    self.cue_step(to != at, 0.);
+                    self.console.top = Some(to);
+                }
+                Nav::Down | Nav::Back => {
+                    self.cue_step(true, 0.);
+                    self.console.top = None;
+                    self.console.moved = Some(Instant::now());
+                }
+                Nav::Up => {}
+                Nav::Accept => {
+                    self.console.top = None;
+                    if at == 0 {
+                        return self.nav(Nav::Search, window, cx);
+                    }
+                    self.cue(Cue::Open);
+                    self.shops.game = None;
+                    self.console_open(Screen::Settings, cx);
+                }
+                // Anything else is as without it.
+                _ => {
+                    self.console.top = None;
+                    return self.nav(nav, window, cx);
+                }
+            }
+            cx.notify();
+            return;
+        }
         let over = self.console.overlay.clone();
         let rows = match &over {
             Some(o) => self.overlay_rows(o),
@@ -3194,6 +3240,18 @@ impl Library {
             let before = (focus.row, focus.col());
             let moved = focus.step(&rows, dx, dy);
             let (row, col) = (focus.row, focus.col());
+            // Up from the first row: to the top bar's buttons.
+            if !moved
+                && nav == Nav::Up
+                && row == 0
+                && over.is_none()
+                && !matches!(self.console.screen(), Screen::Quick(_))
+            {
+                self.console.top = Some(0);
+                self.cue_step(true, 0.);
+                cx.notify();
+                return;
+            }
             if moved {
                 if over.is_none() {
                     self.console.left = Some(before);

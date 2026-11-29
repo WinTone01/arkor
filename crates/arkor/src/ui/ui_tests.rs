@@ -172,7 +172,9 @@ fn console_mode_screens() {
             .position(|i| matches!(i.act, Act::GameMore(_)))
             .unwrap()
     });
-    cx.simulate_keystrokes("up up up up up up up up");
+    for _ in 0..target {
+        cx.simulate_keystrokes("up");
+    }
     for _ in 0..more {
         cx.simulate_keystrokes("right");
     }
@@ -180,6 +182,15 @@ fn console_mode_screens() {
     assert!(matches!(overlay(cx), Some(Overlay::Pick(..))));
     cx.simulate_keystrokes("escape");
     assert_eq!(overlay(cx), None);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(screen(cx), Screen::Home);
+
+    // Up from the first row: the top bar's buttons; the second one opens the settings.
+    cx.simulate_keystrokes("up up");
+    assert_eq!(view.read_with(cx, |l, _| l.console.top), Some(0));
+    cx.simulate_keystrokes("right enter");
+    assert_eq!(screen(cx), Screen::Settings);
+    assert_eq!(view.read_with(cx, |l, _| l.console.top), None);
     cx.simulate_keystrokes("escape");
     assert_eq!(screen(cx), Screen::Home);
 
