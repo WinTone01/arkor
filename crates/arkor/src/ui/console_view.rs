@@ -251,6 +251,8 @@ impl Library {
         let intro =
             self.render_console_intro((vw, vh), (f.margin + logo / 2., self.logo_y(u), logo), cx);
         let over = self.console_overlay_view(f, cx);
+        // A sheet over the screen: what is under it steps far back.
+        let veiled = over.is_some() && !matches!(self.console.overlay, Some(Overlay::Picture(_)));
         let launching = self.console_launching(f, window, cx);
         if self.console.unsettled {
             if still {
@@ -279,15 +281,19 @@ impl Library {
             }))
             .child(self.render_behind(f, spot.is_some()))
             .child(
-                div().absolute().inset_0().opacity(entered.max(0.02)).child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .top(px(26. * u * (1. - entered)))
-                        .children(spot)
-                        .children(side)
-                        .child(body),
-                ),
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(entered.max(0.02) * if veiled { 0.35 } else { 1. })
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .top(px(26. * u * (1. - entered)))
+                            .children(spot)
+                            .children(side)
+                            .child(body),
+                    ),
             )
             .child(self.console_top(f, cx))
             .children(over)
@@ -1132,24 +1138,29 @@ impl Library {
         }
         // The home has nothing behind it.
         let home = self.console.screen() == Screen::Home && self.console.overlay.is_none();
+        let ask = matches!(self.console.overlay, Some(Overlay::Ask(..)));
         if !home {
             hints.push((
                 if pad { "B" } else { "Esc" },
                 if folder {
                     self.tr("Up", "Üst klasör")
+                } else if ask {
+                    self.tr("Cancel", "Vazgeç")
                 } else {
                     self.tr("Back", "Geri")
                 },
                 Nav::Back,
             ));
         }
-        if !login {
+        if !login && !ask {
             hints.push((
                 if pad { "Menu" } else { "F10" },
                 if keyboard {
                     self.tr("Done", "Tamam")
                 } else if folder {
                     self.tr("Cancel", "Vazgeç")
+                } else if self.console.overlay == Some(Overlay::Menu) {
+                    self.tr("Close", "Kapat")
                 } else {
                     self.tr("Menu", "Menü")
                 },
@@ -2655,6 +2666,14 @@ impl Library {
                     .into_any_element(),
             );
         }
+        // The menu and the questions have their own sheets.
+        if overlay == Overlay::Menu {
+            return Some(self.menu_sheet(back, &rows, (row, col), f, cx));
+        }
+        if let Overlay::Ask(question, _, yes) = &overlay {
+            let (question, yes) = (question.clone(), yes.clone());
+            return Some(self.ask_dialog(back, &rows, col, (&question, &yes), f, cx));
+        }
         let title = match &overlay {
             Overlay::Menu => self.tr("Menu", "Menü").to_string(),
             Overlay::Ask(text, _, _) | Overlay::Pick(text, _) | Overlay::Read(text, _, _) => {
@@ -2996,6 +3015,7 @@ impl Library {
                     _ => 1.,
                 };
                 let focused = (r, c) == (row, col);
+                let done = matches!(item.act, Act::Done);
                 let act = item.act.clone();
                 out = out.child(
                     div()
@@ -3020,6 +3040,9 @@ impl Library {
                                         spread_radius: px(0.),
                                         inset: false,
                                     }])
+                            } else if done {
+                                // "Done" in the accent colour: where typing ends.
+                                d.bg(pal::accent()).text_color(gpui::white())
                             } else {
                                 d.bg(cpal::glass())
                                     .text_color(cpal::text())
@@ -3051,17 +3074,71 @@ impl Library {
             None => typed,
         };
         let empty = typed.is_empty();
-        // Searching the library: how many games match, as it is typed.
-        let found = (!secret && !empty && self.console.screen() == Screen::Library).then(|| {
-            let q = typed.to_lowercase();
-            self.library
-                .games
-                .iter()
-                .filter(|g| !g.hidden && g.name.to_lowercase().contains(&q))
-                .count()
-        });
+        // Searching the library: how many games match as it is typed, and the first ones.
+        let matches: Option<Vec<arkor_core::library::LibraryGame>> =
+            (!secret && !empty && self.console.screen() == Screen::Library).then(|| {
+                self.library
+                    .games
+                    .iter()
+                    .filter(|g| !g.hidden && arkor_core::fuzzy::matches(&typed, &g.name))
+                    .cloned()
+                    .collect()
+            });
+        let found = matches.as_ref().map(|m| m.len());
+        let mut results = div().flex().gap(px(12. * u));
+        for g in matches.iter().flatten().take(4) {
+            let art =
+                self.console_art(&Art::Game(g.id.clone()), "", (32. * u, 48. * u, 6. * u), cx);
+            let (played, _) = self.playtime(&g.game_id());
+            let mut sub = vec![self.kind_label(g).to_string()];
+            if played > 0 {
+                sub.push(self.played_short(played));
+            }
+            let act = Act::Screen(Screen::Game(g.id.clone()));
+            results = results.child(
+                div()
+                    .id(gpui::SharedString::from(format!("console-found-{}", g.id)))
+                    .h(px(64. * u))
+                    .pl(px(10. * u))
+                    .pr(px(18. * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(12. * u))
+                    .rounded(px(18. * u))
+                    .bg(cpal::glass())
+                    .cursor_pointer()
+                    .hover(|h| h.bg(cpal::glass_hi()))
+                    .child(art)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .max_w(px(260. * u))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(18. * u))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(g.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(14. * u))
+                                    .text_color(cpal::muted())
+                                    .child(sub.join(" · ")),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.console.overlay = None;
+                        this.console_do(act.clone(), w, cx)
+                    })),
+            );
+        }
+        let any_found = found.is_some_and(|n| n > 0);
         div()
             .mb(px(110. * u))
+            .w(px((960. * u).min(f.vw * 0.96)))
             .p(px(28. * u))
             .flex()
             .flex_col()
@@ -3105,6 +3182,7 @@ impl Library {
                             .child(format!("{n} {}", self.tr("found", "sonuç")))
                     })),
             )
+            .when(any_found, |d| d.child(results))
             .child(keys)
     }
 
@@ -3721,6 +3799,27 @@ pub(super) fn spaced(text: &str, size: f32, share: f32) -> Div {
     out
 }
 
+/// The day of the week, in the language's words.
+fn weekday(tr: bool) -> &'static str {
+    // SAFETY: localtime_r fills the zeroed struct from a valid time.
+    let day = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm.tm_wday
+    };
+    let (en, tr_) = match day {
+        0 => ("Sunday", "Pazar"),
+        1 => ("Monday", "Pazartesi"),
+        2 => ("Tuesday", "Salı"),
+        3 => ("Wednesday", "Çarşamba"),
+        4 => ("Thursday", "Perşembe"),
+        5 => ("Friday", "Cuma"),
+        _ => ("Saturday", "Cumartesi"),
+    };
+    if tr { tr_ } else { en }
+}
+
 /// Where the updates begin among the downloads' rows (Arkor's own line).
 fn updates_start(rows: &[Row]) -> Option<usize> {
     rows.iter().position(|r| {
@@ -3736,6 +3835,338 @@ fn updates_start(rows: &[Row]) -> Option<usize> {
 }
 
 impl Library {
+    /// The menu: the time, the computer's power as three large buttons, then its lines.
+    fn menu_sheet(
+        &mut self,
+        back: gpui::Stateful<Div>,
+        rows: &[Row],
+        (row, col): (usize, usize),
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let u = f.u;
+        let tr = self.global.language == arkor_core::Language::Tr;
+        let mut power = div().flex().gap(px(16. * u));
+        let mut lines = div().flex().flex_col().gap(px(8. * u));
+        for (r, line) in rows.iter().enumerate() {
+            if line.kind == Kind::Pills {
+                for (c, item) in line.items.iter().enumerate() {
+                    let focused = (r, c) == (row, col);
+                    let icon = match &item.look {
+                        Look::Pill { icon, .. } => *icon,
+                        _ => "circle",
+                    };
+                    let off = matches!(item.act, Act::AskPower(super::console::Power::Off));
+                    let act = item.act.clone();
+                    power = power.child(
+                        div()
+                            .id(("console-power", c))
+                            .flex_1()
+                            .h(px(150. * u))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(14. * u))
+                            .rounded(px(28. * u))
+                            .cursor_pointer()
+                            .border_1()
+                            .map(|d| {
+                                if focused {
+                                    d.bg(cpal::focus()).border_color(gpui::transparent_black())
+                                } else {
+                                    d.bg(cpal::glass())
+                                        .border_color(cpal::glass_line())
+                                        .hover(|h| h.bg(cpal::glass_hi()))
+                                }
+                            })
+                            .child(
+                                div()
+                                    .size(px(64. * u))
+                                    .rounded_full()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(if focused {
+                                        cpal::on_focus().opacity(0.08)
+                                    } else {
+                                        cpal::glass_hi()
+                                    })
+                                    .child(style::icon(
+                                        icon,
+                                        28. * u,
+                                        if off {
+                                            pal::danger()
+                                        } else if focused {
+                                            cpal::on_focus()
+                                        } else {
+                                            cpal::text()
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(19. * u))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if focused {
+                                        cpal::on_focus()
+                                    } else {
+                                        cpal::text()
+                                    })
+                                    .child(item.label.clone()),
+                            )
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.console_click(true, (r, c), act.clone(), w, cx)
+                            })),
+                    );
+                }
+                continue;
+            }
+            let Some(item) = line.items.first() else {
+                continue;
+            };
+            let focused = r == row;
+            let icon = match &item.look {
+                Look::Line { icon, .. } => *icon,
+                _ => "circle",
+            };
+            let color = if focused {
+                cpal::on_focus()
+            } else {
+                cpal::text()
+            };
+            let act = item.act.clone();
+            lines = lines.child(
+                div()
+                    .id(("console-menu-line", r))
+                    .h(px(68. * u))
+                    .pl(px(24. * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(18. * u))
+                    .rounded(px(22. * u))
+                    .cursor_pointer()
+                    .map(|d| {
+                        if focused {
+                            d.bg(cpal::focus())
+                        } else {
+                            d.bg(cpal::glass()).hover(|h| h.bg(cpal::glass_hi()))
+                        }
+                    })
+                    .child(style::icon(icon, 24. * u, color))
+                    .child(
+                        div()
+                            .text_size(px(23. * u))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(color)
+                            .child(item.label.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.console_click(true, (r, 0), act.clone(), w, cx)
+                    })),
+            );
+        }
+        back.items_center()
+            .bg(cpal::bg().opacity(0.6))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.console.overlay = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .w(px((680. * u).min(f.vw * 0.9)))
+                    .p(px(36. * u))
+                    .flex()
+                    .flex_col()
+                    .gap(px(28. * u))
+                    .rounded(px(40. * u))
+                    .bg(cpal::glass_dark())
+                    .border_1()
+                    .border_color(cpal::glass_line())
+                    .shadow(vec![BoxShadow {
+                        color: gpui::black().opacity(0.5),
+                        offset: point(px(0.), px(30. * u)),
+                        blur_radius: px(80. * u),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(36. * u))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(self.tr("Menu", "Menü")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(20. * u))
+                                    .text_color(cpal::muted())
+                                    .child(format!("{} · {}", clock(), weekday(tr))),
+                            ),
+                    )
+                    .child(power)
+                    .child(lines),
+            )
+            .into_any_element()
+    }
+
+    /// A question: its sign, the question, what it means, and the two answers side by side.
+    fn ask_dialog(
+        &mut self,
+        back: gpui::Stateful<Div>,
+        rows: &[Row],
+        col: usize,
+        (question, yes): (&str, &Act),
+        f: Frame,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use super::console::Power;
+        let u = f.u;
+        // What cannot be taken back is said in red.
+        let danger = matches!(
+            yes,
+            Act::Power(_)
+                | Act::Quit
+                | Act::Uninstall(..)
+                | Act::RemoveGame(_)
+                | Act::RemoveTool(_)
+                | Act::ModsRemove(_)
+                | Act::ShotDelete(_)
+                | Act::Unsubscribe(..)
+        );
+        let icon = match yes {
+            Act::Power(Power::Suspend) => "moon",
+            Act::Power(Power::Restart) => "rotate-cw",
+            Act::Power(Power::Off) => "power",
+            Act::Quit => "log-out",
+            _ if danger => "trash",
+            _ => "circle-help",
+        };
+        let note = match yes {
+            Act::Power(Power::Off | Power::Restart) => Some(self.tr(
+                "Open games close. Progress that is not saved may be lost.",
+                "Açık oyunlar kapanır. Kaydedilmemiş ilerleme kaybolabilir.",
+            )),
+            _ => None,
+        };
+        let sign = if danger {
+            pal::danger()
+        } else {
+            pal::accent_light()
+        };
+        let mut buttons = div().w_full().flex().gap(px(12. * u));
+        for (c, item) in rows
+            .first()
+            .map(|r| r.items.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+        {
+            let focused = c == col;
+            let is_yes = &item.act == yes;
+            let act = item.act.clone();
+            buttons = buttons.child(
+                div()
+                    .id(("console-answer", c))
+                    .flex_1()
+                    .h(px(64. * u))
+                    .px(px(28. * u))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(22. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .border_1()
+                    .map(|d| {
+                        if focused {
+                            d.bg(cpal::focus()).border_color(gpui::transparent_black())
+                        } else {
+                            d.bg(cpal::glass_hi())
+                                .border_color(cpal::glass_line())
+                                .hover(|h| h.bg(cpal::text().opacity(0.22)))
+                        }
+                    })
+                    .text_color(match (focused, is_yes && danger) {
+                        (_, true) => pal::danger(),
+                        (true, false) => cpal::on_focus(),
+                        (false, false) => cpal::text(),
+                    })
+                    .child(item.label.clone())
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.console_click(true, (0, c), act.clone(), w, cx)
+                    })),
+            );
+        }
+        back.items_center()
+            .bg(cpal::bg().opacity(0.6))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.console.overlay = None;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .w(px((640. * u).min(f.vw * 0.9)))
+                    .pt(px(40. * u))
+                    .px(px(40. * u))
+                    .pb(px(36. * u))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(22. * u))
+                    .rounded(px(40. * u))
+                    .bg(cpal::glass_dark())
+                    .border_1()
+                    .border_color(cpal::glass_line())
+                    .shadow(vec![BoxShadow {
+                        color: gpui::black().opacity(0.5),
+                        offset: point(px(0.), px(30. * u)),
+                        blur_radius: px(80. * u),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }])
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .size(px(72. * u))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(sign.opacity(0.2))
+                            .child(style::icon(icon, 32. * u, sign)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(32. * u))
+                            .font_weight(FontWeight::BOLD)
+                            .text_center()
+                            .child(question.to_string()),
+                    )
+                    .children(note.map(|n| {
+                        div()
+                            .text_size(px(20. * u))
+                            .text_color(cpal::muted())
+                            .text_center()
+                            .child(n)
+                    }))
+                    .child(buttons),
+            )
+            .into_any_element()
+    }
+
     /// A line of the updates' panel: Arkor, or something that has an update.
     fn is_update_line(&self, r: &Row) -> bool {
         r.kind == Kind::Line
