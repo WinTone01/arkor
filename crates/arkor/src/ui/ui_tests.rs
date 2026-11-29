@@ -188,6 +188,42 @@ fn console_keyboard_finds_games_that_can_be_chosen() {
 }
 
 #[test]
+fn console_spotlight_home_goes_between_its_card_and_grid() {
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _home = scratch_home();
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+        console::bind_keys(cx);
+        shell::bind_keys(cx);
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.global.console_theme = Some(arkor_core::profile::ConsoleTheme::builtin()[4].clone());
+        lib.open(Some("console"));
+        lib
+    });
+    cx.run_until_parked();
+    let at = |cx: &mut gpui_test::VisualTestContext| {
+        view.update(cx, |l, _| {
+            let rows = l.console_rows();
+            let f = l.console_focus(&rows);
+            (f.row, f.col())
+        })
+    };
+    // It starts on the grid; left from its first column reaches the card's buttons.
+    assert_eq!(at(cx), (1, 0));
+    cx.simulate_keystrokes("left");
+    assert_eq!(at(cx).0, 0);
+    // Right from the last button goes back to the grid.
+    cx.simulate_keystrokes("right right right");
+    assert_eq!(at(cx), (1, 0));
+}
+
+#[test]
 fn console_mode_screens() {
     use super::console::{Act, Opt, Overlay, Screen};
     let _lock = super::TEST_ENV_LOCK

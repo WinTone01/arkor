@@ -2152,17 +2152,11 @@ impl Library {
             Kind::Shelf if f.rail => {
                 let (w, _) = f.shelf_tile();
                 let gap = 14. * u;
-                let here = glows.iter().any(|g| *g > 0.01);
-                let pick = self.console.focus().col_of(ix);
                 let mut x = f.margin - shelf;
                 for (col, item) in row.items.iter().enumerate() {
-                    let big = if here {
-                        glows[col]
-                    } else if col == pick {
-                        1.
-                    } else {
-                        0.
-                    };
+                    // Only the cover the focus is on is larger: on the buttons, the rail
+                    // is even again (it shrinks back as the focus leaves).
+                    let big = glows[col];
                     let slot = w + 48. * u * big;
                     if x <= f.vw && x + slot >= 0. {
                         out = out.child(self.rail_tile(

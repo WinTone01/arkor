@@ -3352,6 +3352,34 @@ impl Library {
             cx.notify();
             return;
         }
+        // The spotlight home: right from its last button goes to the grid at the right,
+        // left from the grid's first column comes back to the buttons.
+        if over.is_none()
+            && dy == 0
+            && dx != 0
+            && self.console.screen() == Screen::Home
+            && self.home_style() == HomeStyle::Spotlight
+            && rows.len() > 1
+        {
+            let focus = self.console_focus(&rows).clone();
+            let (row, col) = (focus.row, focus.col());
+            let last = rows[0].items.len().saturating_sub(1);
+            let to = if dx > 0 && row == 0 && col >= last {
+                Some((1, 0))
+            } else if dx < 0 && row > 0 && col == 0 {
+                Some((0, last))
+            } else {
+                None
+            };
+            if let Some((r, c)) = to {
+                self.console.left = Some((row, col));
+                self.console_focus(&rows).set(r, c);
+                self.console.moved = Some(Instant::now());
+                self.cue_step(true, 0.);
+                cx.notify();
+                return;
+            }
+        }
         // The settings: right on a category goes into it, left from its settings back out.
         if over.is_none() && dy == 0 && dx != 0 {
             use super::console_view::Side;
