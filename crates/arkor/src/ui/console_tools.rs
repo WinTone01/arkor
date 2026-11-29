@@ -509,7 +509,8 @@ impl Library {
             arkor_launch::progress::human_bytes(free),
         );
         match self.global.language {
-            arkor_core::Language::Tr => format!("{free} boş / {all}"),
+            // Turkish writes a decimal comma.
+            arkor_core::Language::Tr => format!("{free} boş / {all}").replace('.', ","),
             arkor_core::Language::En => format!("{free} free of {all}"),
         }
     }

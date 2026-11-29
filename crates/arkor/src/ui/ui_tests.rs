@@ -156,6 +156,38 @@ fn console_power_is_held_on_a_pad() {
 }
 
 #[test]
+fn console_keyboard_finds_games_that_can_be_chosen() {
+    use super::console::{Overlay, Screen};
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _home = scratch_home();
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+        console::bind_keys(cx);
+        shell::bind_keys(cx);
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.open(Some("console#search"));
+        lib
+    });
+    cx.run_until_parked();
+    cx.simulate_input("test");
+    cx.run_until_parked();
+    // The game that matches is a row over the keys; up reaches it, Enter opens it.
+    assert!(view.read_with(cx, |l, _| !l.keyboard_found().is_empty()));
+    cx.simulate_keystrokes("up up up");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        view.read_with(cx, |l, _| (l.console.screen(), l.console.overlay.clone())),
+        (Screen::Game("test-game".into()), None::<Overlay>)
+    );
+}
+
+#[test]
 fn console_mode_screens() {
     use super::console::{Act, Opt, Overlay, Screen};
     let _lock = super::TEST_ENV_LOCK

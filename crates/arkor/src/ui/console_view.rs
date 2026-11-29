@@ -2836,6 +2836,12 @@ impl Library {
             *at
         });
         let card = bar.is_some();
+        // Without a cover the bar runs under the writing (a disk's room), not over it.
+        let (bar, under) = if art.is_none() {
+            (None, bar)
+        } else {
+            (bar, None)
+        };
         let picture = art.as_ref().map(|a| {
             let (w, h) = match a {
                 Art::File(_, true) => (136. * u, 76. * u),
@@ -3043,7 +3049,26 @@ impl Library {
                                 .text_color(soft)
                                 .child(item.sub.clone()),
                         )
-                    }),
+                    })
+                    .children(under.map(|p| {
+                        div()
+                            .mt(px(6. * u))
+                            .w_full()
+                            .h(px(6. * u))
+                            .rounded_full()
+                            .bg(if focused {
+                                pal::bg().opacity(0.12)
+                            } else {
+                                pal::text().opacity(0.12)
+                            })
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(relative(p.max(0.005)))
+                                    .bg(style::accent_gradient()),
+                            )
+                    })),
             )
             .children(value)
             .children(bar.map(|p| {
@@ -3077,6 +3102,7 @@ impl Library {
     // ---- Over the screen ----
 
     fn console_overlay_view(&mut self, f: Frame, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.keyboard_found_sync();
         let u = f.u;
         let overlay = self.console.overlay.clone()?;
         let rows = self.overlay_rows(&overlay);
@@ -3442,7 +3468,71 @@ impl Library {
     ) -> Div {
         let u = f.u;
         let mut keys = div().flex().flex_col().gap(px(10. * u));
+        // The games that match, as cards over the keys: chosen like keys.
+        let mut results = div().flex().gap(px(12. * u));
+        let mut any_found = false;
         for (r, line) in rows.iter().enumerate() {
+            if line.kind != Kind::Keys {
+                for (c, item) in line.items.iter().enumerate() {
+                    any_found = true;
+                    let focused = (r, c) == (row, col);
+                    let art = match &item.look {
+                        Look::Line { art: Some(a), .. } => {
+                            Some(self.console_art(a, "", (32. * u, 48. * u, 6. * u), cx))
+                        }
+                        _ => None,
+                    };
+                    let act = item.act.clone();
+                    results = results.child(
+                        div()
+                            .id(("console-found", c))
+                            .h(px(64. * u))
+                            .pl(px(10. * u))
+                            .pr(px(18. * u))
+                            .flex()
+                            .items_center()
+                            .gap(px(12. * u))
+                            .rounded(px(18. * u))
+                            .cursor_pointer()
+                            .map(|d| {
+                                if focused {
+                                    d.bg(cpal::focus()).text_color(cpal::on_focus())
+                                } else {
+                                    d.bg(cpal::glass()).hover(|h| h.bg(cpal::glass_hi()))
+                                }
+                            })
+                            .children(art)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .max_w(px(260. * u))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(18. * u))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(item.label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(14. * u))
+                                            .text_color(if focused {
+                                                cpal::on_focus().opacity(0.6)
+                                            } else {
+                                                cpal::muted()
+                                            })
+                                            .child(item.sub.clone()),
+                                    ),
+                            )
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.console_click(true, (r, c), act.clone(), w, cx)
+                            })),
+                    );
+                }
+                continue;
+            }
             let mut out = div().flex().justify_center().gap(px(10. * u));
             for (c, item) in line.items.iter().enumerate() {
                 let wide = match item.look {
@@ -3509,68 +3599,10 @@ impl Library {
             None => typed,
         };
         let empty = typed.is_empty();
-        // Searching the library: how many games match as it is typed, and the first ones.
-        let matches: Option<Vec<arkor_core::library::LibraryGame>> =
-            (!secret && !empty && self.console.screen() == Screen::Library).then(|| {
-                self.library
-                    .games
-                    .iter()
-                    .filter(|g| !g.hidden && arkor_core::fuzzy::matches(&typed, &g.name))
-                    .cloned()
-                    .collect()
-            });
-        let found = matches.as_ref().map(|m| m.len());
-        let mut results = div().flex().gap(px(12. * u));
-        for g in matches.iter().flatten().take(4) {
-            let art =
-                self.console_art(&Art::Game(g.id.clone()), "", (32. * u, 48. * u, 6. * u), cx);
-            let (played, _) = self.playtime(&g.game_id());
-            let mut sub = vec![self.kind_label(g).to_string()];
-            if played > 0 {
-                sub.push(self.played_short(played));
-            }
-            let act = Act::Screen(Screen::Game(g.id.clone()));
-            results = results.child(
-                div()
-                    .id(gpui::SharedString::from(format!("console-found-{}", g.id)))
-                    .h(px(64. * u))
-                    .pl(px(10. * u))
-                    .pr(px(18. * u))
-                    .flex()
-                    .items_center()
-                    .gap(px(12. * u))
-                    .rounded(px(18. * u))
-                    .bg(cpal::glass())
-                    .cursor_pointer()
-                    .hover(|h| h.bg(cpal::glass_hi()))
-                    .child(art)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .max_w(px(260. * u))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(18. * u))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(g.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(14. * u))
-                                    .text_color(cpal::muted())
-                                    .child(sub.join(" · ")),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.console.overlay = None;
-                        this.console_do(act.clone(), w, cx)
-                    })),
-            );
-        }
-        let any_found = found.is_some_and(|n| n > 0);
+        // Searching the library: how many games match, as it is typed.
+        let found = (!secret && !empty && self.console.screen() == Screen::Library)
+            .then(|| self.keyboard_found().len());
+
         div()
             .mb(px(110. * u))
             .w(px((960. * u).min(f.vw * 0.96)))
@@ -3996,6 +4028,9 @@ impl Library {
         };
         match side {
             Side::Inside => {
+                if let Screen::SettingsCat(c) = &screen {
+                    self.console_warm(*c, cx);
+                }
                 // The categories, the open one lit.
                 let (cats, title, help) = match &screen {
                     Screen::SettingsCat(c) => (
@@ -4077,6 +4112,10 @@ impl Library {
             Side::List => {
                 // The categories' panel; they are drawn in it as the screen's rows.
                 out = out.child(panel().h(px(panel_h)));
+                // What the focused category shows is read when it is not known yet.
+                if let Some(Act::Screen(Screen::SettingsCat(c))) = item.as_ref().map(|i| &i.act) {
+                    self.console_warm(*c, cx);
+                }
                 // A look at the focused category's settings.
                 let peek = match item.as_ref().map(|i| &i.act) {
                     Some(Act::Screen(Screen::SettingsCat(c))) => Some((
@@ -4263,6 +4302,8 @@ fn group_h(r: &Row, u: f32) -> f32 {
     let head = if r.title.is_some() { 64. } else { 0. };
     let body = match r.items.first() {
         Some(i) if is_accent(i) => 198.,
+        // A bar under the writing.
+        Some(i) if i.progress.is_some() => 112.,
         Some(i) if !i.sub.is_empty() => 96.,
         _ => 80.,
     };

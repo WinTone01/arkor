@@ -842,6 +842,10 @@ pub(super) struct Console {
     pub(super) awake: Option<(String, std::process::Child)>,
     /// A button held to be sure (A on a pad): what it does, and since when.
     pub(super) hold: Option<(Act, Instant)>,
+    /// The keyboard shows the games that match as its first row.
+    pub(super) found_shown: bool,
+    /// Settings' categories asked to be read for their look in the list, and when.
+    pub(super) warmed: HashMap<super::console_settings::AppCat, Instant>,
 }
 
 impl Console {
@@ -2310,6 +2314,30 @@ impl Library {
                     .collect()
             }
             Overlay::Keyboard => {
+                // The games that match what is typed, first (they can be chosen).
+                let found: Vec<Item> = self
+                    .keyboard_found()
+                    .into_iter()
+                    .take(4)
+                    .map(|g| {
+                        let (played, _) = self.playtime(&g.game_id());
+                        let mut sub = vec![self.kind_label(g).to_string()];
+                        if played > 0 {
+                            sub.push(self.played_short(played));
+                        }
+                        let mut i = Item::line(
+                            Act::Screen(Screen::Game(g.id.clone())),
+                            "gamepad-2",
+                            g.name.clone(),
+                            Value::None,
+                        );
+                        i.sub = sub.join(" · ");
+                        if let Look::Line { art, .. } = &mut i.look {
+                            *art = Some(Art::Game(g.id.clone()));
+                        }
+                        i
+                    })
+                    .collect();
                 let keys = match self.global.language {
                     arkor_core::Language::Tr => KEYS,
                     arkor_core::Language::En => KEYS_EN,
@@ -2351,6 +2379,9 @@ impl Library {
                         Item::key(Act::Done, self.tr("Done", "Tamam"), 2.5),
                     ],
                 ));
+                if !found.is_empty() {
+                    rows.insert(0, Row::new(Kind::Pills, found));
+                }
                 rows
             }
         }
@@ -2989,7 +3020,10 @@ impl Library {
             Overlay::Pick(_, options) => {
                 focus.row = options.iter().position(|(_, _, on)| *on).unwrap_or(0);
             }
-            Overlay::Keyboard => focus.set(1, 4),
+            Overlay::Keyboard => {
+                focus.set(1, 4);
+                self.console.found_shown = false;
+            }
             // The menu's power buttons are at its top; "Go on" is under them.
             Overlay::Menu => focus.set(1, 0),
             _ => {}
@@ -3219,6 +3253,7 @@ impl Library {
             cx.notify();
             return;
         }
+        self.keyboard_found_sync();
         let over = self.console.overlay.clone();
         let rows = match &over {
             Some(o) => self.overlay_rows(o),
@@ -3379,6 +3414,84 @@ impl Library {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// The library's games that match what is typed on the keyboard (when searching it).
+    pub(super) fn keyboard_found(&self) -> Vec<&LibraryGame> {
+        if self.console.secret.is_some()
+            || self.console.edit.is_some()
+            || self.console.screen() != Screen::Library
+        {
+            return Vec::new();
+        }
+        let typed = self.console.query.trim();
+        if typed.is_empty() {
+            return Vec::new();
+        }
+        self.library
+            .games
+            .iter()
+            .filter(|g| !g.hidden && arkor_core::fuzzy::matches(typed, &g.name))
+            .collect()
+    }
+
+    /// The keyboard's focus stays on its key when the row of games comes or goes.
+    pub(super) fn keyboard_found_sync(&mut self) {
+        let now =
+            self.console.overlay == Some(Overlay::Keyboard) && !self.keyboard_found().is_empty();
+        if now == self.console.found_shown {
+            return;
+        }
+        let f = &mut self.console.over_focus;
+        let (row, col) = (f.row, f.col());
+        if now {
+            f.set(row + 1, col);
+        } else if row > 0 {
+            f.set(row - 1, col);
+        } else {
+            f.set(0, 0);
+        }
+        self.console.found_shown = now;
+    }
+
+    /// Reads what a settings category shows, when it is not known yet: the list shows the
+    /// focused one whole, so it is wanted before going in (asked again after a while).
+    pub(super) fn console_warm(
+        &mut self,
+        c: super::console_settings::AppCat,
+        cx: &mut Context<Self>,
+    ) {
+        use super::console_settings::AppCat;
+        if cfg!(test)
+            || self
+                .console
+                .warmed
+                .get(&c)
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(8))
+        {
+            return;
+        }
+        let need = match c {
+            AppCat::System | AppCat::Tools => self.system.info.is_none(),
+            AppCat::Proton => {
+                let v = self.protons.variant;
+                !self.protons.releases.contains_key(v.label()) && !self.protons.loading
+            }
+            AppCat::Display if !arkor_launch::system::has("kscreen-doctor") => false,
+            c => self.sys_missing(c),
+        };
+        if !need {
+            return;
+        }
+        self.console.warmed.insert(c, Instant::now());
+        match c {
+            AppCat::System | AppCat::Tools => self.scan_system(cx),
+            AppCat::Proton => {
+                let v = self.protons.variant;
+                self.load_releases(v, cx);
+            }
+            c => self.sys_load(c, cx),
+        }
     }
 
     /// What the pad's A is held for (the mouse and the keyboard do it at once).
@@ -3764,7 +3877,13 @@ impl Library {
         }
         match act {
             Act::Nothing => {}
-            Act::Screen(s) => self.console_open(s, cx),
+            Act::Screen(s) => {
+                // A game found while typing: the keyboard goes.
+                if self.console.overlay == Some(Overlay::Keyboard) {
+                    self.console.overlay = None;
+                }
+                self.console_open(s, cx)
+            }
             Act::Close => self.console.overlay = None,
             Act::Play(id) => self.console_play(&id, cx),
             Act::ShopPlay(shop, id) => {

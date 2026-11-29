@@ -129,6 +129,19 @@ impl Library {
         .detach();
     }
 
+    /// Whether a category of the computer's settings has not been read yet.
+    pub(super) fn sys_missing(&self, cat: AppCat) -> bool {
+        let s = &self.console.sys;
+        match cat {
+            AppCat::Network => s.wifi.is_none(),
+            AppCat::Bluetooth => s.bluetooth.is_none(),
+            AppCat::Sound => s.sound.is_none(),
+            AppCat::Display => s.screens.is_none(),
+            AppCat::Power => s.power.is_none(),
+            _ => false,
+        }
+    }
+
     /// While one of these screens is open, it is read again now and then (a device that
     /// connects, a network that comes).
     pub(super) fn sys_opened(&mut self, cat: AppCat, cx: &mut Context<Self>) {
