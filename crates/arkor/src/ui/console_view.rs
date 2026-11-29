@@ -1614,7 +1614,7 @@ impl Library {
             ));
         }
         if played > 0 {
-            meta.push(arkor_core::stats::format_duration(played));
+            meta.push(self.played_short(played));
         }
         Some((g.name.clone(), meta))
     }
