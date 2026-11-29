@@ -411,59 +411,6 @@ pub(super) fn backdrop(path: PathBuf, size: Size, radius: f32) -> Canvas<()> {
     )
 }
 
-/// A wide picture behind a screen, as wide as it and not cut: a store's hero (about 3:1) is
-/// not blown up to the screen's height; its lower edge melts into `room` instead.
-pub(super) fn hero(path: PathBuf, room: gpui::Hsla) -> Canvas<()> {
-    canvas(
-        |_, _, _| (),
-        move |bounds, _, window: &mut Window, _: &mut App| {
-            let art = art(&path, Size::Wide);
-            art.drawn
-                .store(START.elapsed().as_millis() as u64, Ordering::Relaxed);
-            let inner = art.lock();
-            let Some(image) = inner.still.clone() else {
-                if !inner.failed {
-                    window.request_animation_frame();
-                }
-                return;
-            };
-            drop(inner);
-            let s = image.size(0);
-            let (iw, ih) = (s.width.0 as f32, s.height.0 as f32);
-            let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let tall = if iw > 0. { ih * bw / iw } else { bh };
-            // As tall as the screen at its full width: it fills it like before.
-            if tall >= bh * 0.98 {
-                let place = cover_fit(bounds, iw, ih);
-                let _ = window.paint_image(bounds, place, px(0.).into(), image, 0, false);
-                return;
-            }
-            let place = Bounds::new(bounds.origin, size(px(bw), px(tall)));
-            let _ = window.paint_image(place, place, px(0.).into(), image, 0, false);
-            // Its lower part fades into the room, and the room goes on under it.
-            let from = tall * 0.55;
-            window.paint_quad(gpui::fill(
-                Bounds::new(
-                    point(bounds.origin.x, bounds.origin.y + px(from)),
-                    size(px(bw), px(tall - from + 1.)),
-                ),
-                gpui::linear_gradient(
-                    180.,
-                    gpui::linear_color_stop(room.opacity(0.), 0.),
-                    gpui::linear_color_stop(room, 1.),
-                ),
-            ));
-            window.paint_quad(gpui::fill(
-                Bounds::new(
-                    point(bounds.origin.x, bounds.origin.y + px(tall)),
-                    size(px(bw), px(bh - tall)),
-                ),
-                room,
-            ));
-        },
-    )
-}
-
 /// Whether the backdrop `path` is decoded (or never will be); starts loading it.
 pub(super) fn backdrop_ready(path: &Path, size: Size) -> bool {
     let a = art(path, size);

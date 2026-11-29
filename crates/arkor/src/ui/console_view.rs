@@ -1096,16 +1096,7 @@ impl Library {
                 .w(px(f.vw))
                 .h(px(h))
                 .opacity((opacity * o * strength).max(0.001))
-                .child(if b.size == Size::Wide {
-                    // Not blown up to the screen's height.
-                    cover_art::hero(b.path.clone(), cpal::bg())
-                        .size_full()
-                        .into_any_element()
-                } else {
-                    cover_art::backdrop(b.path.clone(), b.size, 0.)
-                        .size_full()
-                        .into_any_element()
-                })
+                .child(cover_art::backdrop(b.path.clone(), b.size, 0.).size_full())
         };
         let mut out = div().absolute().inset_0().bg(cpal::bg());
         if self.console.behind.is_none() {
