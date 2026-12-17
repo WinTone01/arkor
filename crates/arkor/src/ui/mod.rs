@@ -5,6 +5,7 @@ mod add_game;
 mod app_icon;
 mod app_update;
 mod backdrop;
+mod backups_page;
 mod bench_page;
 mod clips;
 mod console;
@@ -102,6 +103,8 @@ use widgets::theme::*;
 enum Selection {
     Grid,
     Bench,
+    /// Backups and sync, a page of its own.
+    Backups,
     Downloads,
     Global,
     System,
@@ -240,6 +243,8 @@ pub struct Library {
     )>,
     /// Text in the game page's settings search.
     feature_query: String,
+    /// What was typed into a page's own search (emulators, Proton builds, tools), by page.
+    page_query: std::collections::HashMap<&'static str, String>,
     /// The library page's own state (its filter pages, picking, the sort menu).
     lib: library_page::LibUi,
     /// Settings → Appearance: the background choices are open; the part opened below.
@@ -300,6 +305,7 @@ impl Library {
             covers: HashMap::new(),
             synced_look: None,
             feature_query: String::new(),
+            page_query: Default::default(),
             lib: Default::default(),
             look_backdrops: false,
             look_part: None,
@@ -589,15 +595,18 @@ impl Library {
                 self.lib.panel = Some(library_page::LibPanel::Group);
                 Selection::Grid
             }
+            Some("backups" | "sync") => Selection::Backups,
+            Some("global" | "settings") if matches!(tab, Some("backups" | "sync")) => {
+                Selection::Backups
+            }
             Some("global") | Some("settings") => {
                 use global_page::SettingsTab;
                 self.settings_tab = match tab {
                     Some("appearance") => SettingsTab::Appearance,
                     Some("defaults") => SettingsTab::Defaults,
                     Some("integrations") => SettingsTab::Integrations,
-                    Some("backups") => SettingsTab::Backups,
                     Some("shortcuts" | "keys") => SettingsTab::Shortcuts,
-                    Some("privacy" | "sync") => SettingsTab::Privacy,
+                    Some("privacy") => SettingsTab::Privacy,
                     Some("clips") => SettingsTab::Clips,
                     Some("updates") => SettingsTab::Updates,
                     _ => SettingsTab::General,
@@ -863,6 +872,7 @@ impl Library {
             Some(Selection::Stats) => self.render_stats_page(cx),
             Some(Selection::Grid) => self.render_grid(cx),
             Some(Selection::Bench) => self.render_bench(cx),
+            Some(Selection::Backups) => self.render_backups_page(cx),
             Some(Selection::Downloads) => self.render_downloads(cx),
             Some(Selection::System) => self.render_system(cx),
             // Its list of games scrolls by itself.

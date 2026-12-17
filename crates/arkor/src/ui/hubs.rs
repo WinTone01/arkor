@@ -22,7 +22,7 @@ impl Library {
         match self.selection? {
             Selection::Global if self.global_hud_tab => None,
             Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
-            Selection::Bench | Selection::Protons | Selection::System => None,
+            Selection::Bench | Selection::Backups | Selection::Protons | Selection::System => None,
             Selection::Shops => Some(library),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
@@ -65,13 +65,6 @@ impl Library {
                 self.tr(
                     "SteamGridDB covers, Discord, Sunshine streaming and achievements.",
                     "SteamGridDB kapakları, Discord, Sunshine yayını ve başarımlar.",
-                ),
-            ),
-            SettingsTab::Backups => (
-                self.tr("Backups and sync", "Yedekleme ve eşitleme"),
-                self.tr(
-                    "Automatic backups, and the same settings on every computer.",
-                    "Otomatik yedekler ve her bilgisayarda aynı ayarlar.",
                 ),
             ),
             SettingsTab::Shortcuts => (

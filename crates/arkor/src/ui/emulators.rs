@@ -916,6 +916,10 @@ impl Library {
         let mut cards: Vec<gpui::AnyElement> = Vec::new();
         let mut detail = None;
         for (ix, m) in emu::engines().iter().enumerate() {
+            let words = format!("{} {} {}", m.name, m.id, m.systems.join(" "));
+            if !self.page_matches("emulators", &words) {
+                continue;
+            }
             let id = m.id.clone();
             let installed = !discovery::find(m).is_empty();
             let ours = install::arkor_installed(&m.id);
@@ -1043,6 +1047,15 @@ impl Library {
             );
         }
         let mut grid = div().flex().flex_col().gap(px(16.));
+        if cards.is_empty() {
+            grid = grid.child(style::note(
+                self.tr("No emulator matches", "Eşleşen emülatör yok"),
+                self.tr(
+                    "Try a console's name, like PS2 or Switch, or add your own emulator.",
+                    "Bir konsolun adını dene, ör. PS2 ya da Switch, veya kendi emülatörünü ekle.",
+                ),
+            ));
+        }
         let mut cards = cards.into_iter().peekable();
         while cards.peek().is_some() {
             let mut row = div().flex().gap(px(16.));

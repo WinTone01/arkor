@@ -718,6 +718,122 @@ impl Library {
         self.save();
     }
 
+    /// What one of Arkor's own settings does, in one short sentence (under its line).
+    pub(super) fn app_opt_help(&self, o: &Opt) -> &'static str {
+        let t = |en, tr| self.tr(en, tr);
+        match o {
+            Opt::Language => t("The language of Arkor's words.", "Arkor'un yazılarının dili."),
+            Opt::Theme => t("Light, dark, or as the desktop is.", "Açık, koyu ya da masaüstü gibi."),
+            Opt::ConsoleTheme => t(
+                "How the home looks: its layout, covers and corners.",
+                "Ana sayfanın görünümü: düzeni, kapakları ve köşeleri.",
+            ),
+            Opt::Accent => t("The colour of buttons and marks.", "Düğmelerin ve işaretlerin rengi."),
+            Opt::InstallProton => t(
+                "The Proton new Windows games start with.",
+                "Yeni Windows oyunlarının başladığı Proton.",
+            ),
+            Opt::InstallMenu => t(
+                "Installed games also appear in the applications menu.",
+                "Kurulan oyunlar uygulama menüsünde de görünür.",
+            ),
+            Opt::InstallDesktop => t(
+                "Installed games also get an icon on the desktop.",
+                "Kurulan oyunlara masaüstünde de bir simge konur.",
+            ),
+            Opt::Tray => t(
+                "Closing the window keeps Arkor in the tray, so it starts faster.",
+                "Pencereyi kapatınca Arkor tepside kalır, daha hızlı açılır.",
+            ),
+            Opt::Updates => t(
+                "How often Arkor looks for a newer version.",
+                "Arkor'un yeni sürüme ne sıklıkla baktığı.",
+            ),
+            Opt::DefaultProton => t(
+                "Used by every Windows game without its own choice.",
+                "Kendi seçimi olmayan her Windows oyunu bunu kullanır.",
+            ),
+            Opt::Motion => t(
+                "Fewer moving effects, if they bother you.",
+                "Rahatsız ediyorsa daha az hareketli efekt.",
+            ),
+            Opt::Sounds => t("Clicks and swishes as you move.", "Gezinirken tık ve geçiş sesleri."),
+            Opt::ConsoleVolume => t("How loud those sounds are.", "Bu seslerin ne kadar yüksek olduğu."),
+            Opt::ConsoleIntro => t(
+                "The short animation when console mode opens.",
+                "Konsol modu açılırken oynayan kısa animasyon.",
+            ),
+            Opt::SteamControl => t(
+                "Arkor can pause, order and start Steam's downloads.",
+                "Arkor Steam'in indirmelerini duraklatabilir, sıralayabilir, başlatabilir.",
+            ),
+            Opt::GuideSteam => t(
+                "The gamepad's middle button brings Steam forward.",
+                "Kolun orta tuşu Steam'i öne getirir.",
+            ),
+            Opt::Wifi => t("Turns Wi-Fi on or off.", "Wi-Fi'ı açar veya kapatır."),
+            Opt::Bluetooth => t("Turns Bluetooth on or off.", "Bluetooth'u açar veya kapatır."),
+            Opt::Volume => t("The computer's volume.", "Bilgisayarın ses seviyesi."),
+            Opt::Muted => t("No sound at all.", "Hiç ses çıkmaz."),
+            Opt::SoundOutput => t("Speakers, headphones or the TV.", "Hoparlör, kulaklık ya da televizyon."),
+            Opt::DisplayMode(_) => t(
+                "Resolution and refresh rate.",
+                "Çözünürlük ve yenileme hızı.",
+            ),
+            Opt::DisplayScale(_) => t("How big everything is drawn.", "Her şeyin ne kadar büyük çizildiği."),
+            Opt::Hdr(_) => t("Brighter highlights, if the screen can.", "Ekran destekliyorsa daha parlak ışıklar."),
+            Opt::Vrr(_) => t(
+                "The screen follows the game's FPS: no tearing.",
+                "Ekran oyunun FPS'ini izler: yırtılma olmaz.",
+            ),
+            Opt::Primary(_) => t("Where games and panels open.", "Oyunların ve panellerin açıldığı yer."),
+            Opt::PowerProfile => t(
+                "More speed, or a cooler and quieter computer.",
+                "Daha fazla hız ya da daha serin ve sessiz bir bilgisayar.",
+            ),
+            Opt::PadGlyphs => t(
+                "Which gamepad's buttons the hints show.",
+                "İpuçlarının hangi kolun tuşlarını gösterdiği.",
+            ),
+            Opt::DimAfter => t(
+                "The screen darkens when nothing is pressed for a while.",
+                "Bir süre hiçbir tuşa basılmazsa ekran kararır.",
+            ),
+            Opt::SleepAfter => t(
+                "The computer sleeps when nothing is pressed for longer.",
+                "Daha uzun süre basılmazsa bilgisayar uyur.",
+            ),
+            Opt::SteamFolder => t("Where Steam installs new games.", "Steam'in yeni oyunları kurduğu yer."),
+            Opt::StartHere => t(
+                "Arkor opens straight in console mode.",
+                "Arkor doğrudan konsol modunda açılır.",
+            ),
+            Opt::Autostart => t(
+                "Arkor opens when you log in.",
+                "Oturum açınca Arkor da açılır.",
+            ),
+            Opt::FullScreen => t(
+                "Games started here open full screen in Gamescope.",
+                "Buradan başlayan oyunlar Gamescope'ta tam ekran açılır.",
+            ),
+            Opt::CloudSaves => t(
+                "Saves go to and come from the stores' clouds.",
+                "Kayıtlar mağazaların bulutuyla eşitlenir.",
+            ),
+            Opt::Clips => t(
+                "Keeps the last moments of a game, to save as a clip.",
+                "Oyunun son anlarını tutar, klip olarak kaydetmek için.",
+            ),
+            Opt::ClipLength => t("How many seconds a clip keeps.", "Bir klibin kaç saniye tuttuğu."),
+            Opt::ClipSound => t("Clips keep the game's sound too.", "Klipler oyunun sesini de tutar."),
+            Opt::GlobalHud => t(
+                "FPS and usage over every game that has no setting of its own.",
+                "Kendi ayarı olmayan her oyunun üstünde FPS ve kullanım.",
+            ),
+            _ => "",
+        }
+    }
+
     /// What a game setting does, in one short sentence (under its line).
     fn game_opt_help(&self, o: GameOpt) -> &'static str {
         let t = |en, tr| self.tr(en, tr);
@@ -927,27 +1043,30 @@ impl Library {
                     0 => String::new(),
                     n => format!("{n} {}", self.tr("on", "açık")),
                 };
-                Row::new(
-                    Kind::Line,
-                    vec![Item::line(
-                        Act::Screen(Screen::GameCat(id.to_string(), c)),
-                        icon,
-                        title,
-                        Value::Text(summary),
-                    )],
-                )
+                let mut item = Item::line(
+                    Act::Screen(Screen::GameCat(id.to_string(), c)),
+                    icon,
+                    title,
+                    Value::Text(summary),
+                );
+                item.sub = self.game_cat_help(c).to_string();
+                Row::new(Kind::Line, vec![item])
             })
             .collect();
         rows.extend(self.emu_achievement_row(id));
-        rows.push(Row::new(
-            Kind::Line,
-            vec![Item::line(
-                Act::Screen(Screen::Trouble(id.to_string())),
-                "stethoscope",
-                self.tr("Help: it does not start", "Yardım: açılmıyor"),
-                Value::None,
-            )],
-        ));
+        let mut help = Item::line(
+            Act::Screen(Screen::Trouble(id.to_string())),
+            "stethoscope",
+            self.tr("Help: it does not start", "Yardım: açılmıyor"),
+            Value::None,
+        );
+        help.sub = self
+            .tr(
+                "Arkor looks at why, and offers fixes.",
+                "Arkor nedenine bakar ve çözümler önerir.",
+            )
+            .to_string();
+        rows.push(Row::titled(self.tr("Trouble", "Sorun"), Kind::Line, vec![help]));
         rows
     }
 
@@ -1375,31 +1494,42 @@ impl Library {
             })
             .map(|c| {
                 let (icon, title) = self.app_cat_title(c);
-                Row::new(
-                    Kind::Line,
-                    vec![Item::line(
-                        Act::Screen(Screen::SettingsCat(c)),
-                        icon,
-                        title,
-                        match c {
-                            AppCat::Arkor => Value::Text(self.console_arkor_state()),
-                            c if super::console_system::sys_cat(c) => self.sys_summary(c),
-                            AppCat::Controllers => self.pads_summary(),
-                            _ => Value::None,
-                        },
-                    )],
-                )
+                let mut item = Item::line(
+                    Act::Screen(Screen::SettingsCat(c)),
+                    icon,
+                    title,
+                    match c {
+                        AppCat::Arkor => Value::Text(self.console_arkor_state()),
+                        c if super::console_system::sys_cat(c) => self.sys_summary(c),
+                        AppCat::Controllers => self.pads_summary(),
+                        _ => Value::None,
+                    },
+                );
+                item.sub = self.app_cat_help(c).to_string();
+                let mut row = Row::new(Kind::Line, vec![item]);
+                // Each group under its title, as the desktop's settings are.
+                row.title = match c {
+                    AppCat::Arkor => Some(self.tr("Arkor", "Arkor").to_string()),
+                    AppCat::Games => Some(self.tr("Games", "Oyunlar").to_string()),
+                    AppCat::Controllers => Some(self.tr("This device", "Bu cihaz").to_string()),
+                    _ => None,
+                };
+                row
             })
             .collect();
-        rows.push(Row::new(
-            Kind::Line,
-            vec![Item::line(
-                Act::Desktop,
-                "monitor",
-                self.tr("Leave console mode", "Konsol modundan çık"),
-                Value::None,
-            )],
-        ));
+        let mut leave = Item::line(
+            Act::Desktop,
+            "monitor",
+            self.tr("Leave console mode", "Konsol modundan çık"),
+            Value::None,
+        );
+        leave.sub = self
+            .tr(
+                "Back to the desktop interface, with mouse and keyboard.",
+                "Fare ve klavyeyle masaüstü arayüzüne dön.",
+            )
+            .to_string();
+        rows.push(Row::titled(self.tr("Leave", "Çıkış"), Kind::Line, vec![leave]));
         rows
     }
 

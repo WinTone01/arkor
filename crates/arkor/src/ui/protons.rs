@@ -265,6 +265,9 @@ impl Library {
                     }
                     Some(Ok(list)) => {
                         for (ix, r) in list.iter().enumerate() {
+                            if !self.page_matches("protons", &r.tag) {
+                                continue;
+                            }
                             let have = installed.iter().any(|(name, _)| {
                                 let n = name.to_lowercase();
                                 let t = r.tag.to_lowercase();

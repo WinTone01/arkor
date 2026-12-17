@@ -18,15 +18,6 @@ use super::style::{self, cpal, pal};
 use super::{Library, downloads_page, gamepad};
 use arkor_launch::shops::Shop;
 
-/// The sidebar's width and its inner margin, in points at 1080p.
-const SIDE_W: f32 = 330.;
-const SIDE_PAD: f32 = 22.;
-
-/// The spotlight home's card: most of the room beside the sidebar, its grid in the rest.
-fn spot_card_w(vw: f32, u: f32) -> f32 {
-    ((vw - (SIDE_W + 64. + 80. + 40.) * u) * 0.66).min(1130. * u)
-}
-
 /// How much bigger the focused item is.
 const GROW: f32 = 0.07;
 const FOCUS_TIME: f32 = 0.15;
@@ -62,11 +53,6 @@ struct Frame {
 const LINE_COL: usize = 1_000_000;
 
 impl Frame {
-    /// The room right of the content.
-    fn right(&self) -> f32 {
-        self.vw - self.margin - self.width
-    }
-
     /// One tile of a grid, and the gap between two.
     fn tile(&self, cols: usize) -> (f32, f32) {
         let gap = if self.tight { 14. } else { 26. } * self.u;
@@ -168,9 +154,8 @@ impl Library {
             vw,
             vh,
             u,
-            // Beside the sidebar.
-            margin: (SIDE_W + 64.) * u,
-            width: vw - (SIDE_W + 64. + 80.) * u,
+            margin: 96. * u,
+            width: vw - 192. * u,
             ease: if still { 1. } else { 1. - (-dt * 13.).exp() },
             still,
             scale: self.console_theme().cover_scale as f32 / 100.,
@@ -184,10 +169,10 @@ impl Library {
         // The spotlight's grid of four at the right of its card.
         let spot_grid = home && style == HomeStyle::Spotlight;
         let bf = if spot_grid {
-            let left = (SIDE_W + 64. + 40.) * u + spot_card_w(vw, u);
+            let left = (96. + 1130. + 40.) * u;
             Frame {
                 margin: left,
-                width: (vw - left - 80. * u).max(200. * u),
+                width: (vw - left - 96. * u).max(200. * u),
                 tight: true,
                 ..f
             }
@@ -287,7 +272,6 @@ impl Library {
             150. * u
         };
         let side = self.console_side(&item, f, cx);
-        let heading = self.console_heading(&rows, f);
         let body = match (self.console.screen(), self.shops_preparing()) {
             (Screen::Stores, Some((done, total))) => div()
                 .absolute()
@@ -317,9 +301,9 @@ impl Library {
             Some(false) => self.console.intro_covers = true,
             _ => {}
         }
-        let logo = 52. * u;
+        let logo = 48. * u;
         let intro =
-            self.render_console_intro((vw, vh), (self.logo_x(u), self.logo_y(u), logo), cx);
+            self.render_console_intro((vw, vh), (f.margin + logo / 2., self.logo_y(u), logo), cx);
         let over = self.console_overlay_view(f, cx);
         // A sheet over the screen: what is under it steps far back.
         let veiled = over.is_some() && !matches!(self.console.overlay, Some(Overlay::Picture(_)));
@@ -361,7 +345,6 @@ impl Library {
                             .inset_0()
                             .top(px(26. * u * (1. - entered)))
                             .children(spot)
-                            .children(heading)
                             .children(side)
                             .child(body),
                     ),
@@ -372,7 +355,7 @@ impl Library {
             .child(self.console_footer(&item, f, cx))
             .children(launching)
             .children(intro)
-            .children(self.idle_view(vw, vh, u, 96. * u))
+            .children(self.idle_view(vw, vh, u, f.margin))
     }
 
     /// The quick menu: a panel at the side, the game (as it was) softened beside it; a click
@@ -1228,349 +1211,123 @@ impl Library {
     // ---- The top and the bottom ----
 
     /// The middle of the logo at the top (the tabs beside it are a little taller).
-    /// The title over a tab's page, as on the desktop, and on Downloads with nothing
-    /// downloading, a note where the list would be.
-    fn console_heading(&self, rows: &[Row], f: Frame) -> Option<Div> {
-        let u = f.u;
-        let (title, count) = match self.console.screen() {
-            Screen::Library => (self.tr("My games", "Oyunlarım"), Some(self.owned_total())),
-            Screen::Stores => (self.tr("Stores", "Mağazalar"), None),
-            Screen::Downloads => (self.tr("Downloads", "İndirmeler"), None),
-            _ => return None,
-        };
-        let mut out = div().absolute().inset_0().child(
-            div()
-                .absolute()
-                .left(px(f.margin))
-                .top(px(34. * u))
-                .flex()
-                .items_center()
-                .gap(px(16. * u))
-                .child(
-                    div()
-                        .text_size(px(44. * u))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(cpal::text())
-                        .child(title),
-                )
-                .children(count.map(|n| {
-                    div()
-                        .px(px(12. * u))
-                        .py(px(4. * u))
-                        .rounded(px(10. * u))
-                        .bg(cpal::glass_hi())
-                        .text_size(px(20. * u))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cpal::text_soft())
-                        .child(n.to_string())
-                })),
-        );
-        if self.console.screen() == Screen::Downloads && updates_start(rows) == Some(0) {
-            out = out.child(
-                div()
-                    .absolute()
-                    .left(px(f.margin))
-                    .top(px(128. * u))
-                    .w(px(f.width - 628. * u))
-                    .h(px(360. * u))
-                    .rounded(px(f.corners * u))
-                    .bg(cpal::glass())
-                    .border_1()
-                    .border_color(cpal::glass_line())
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(14. * u))
-                    .child(
-                        div()
-                            .size(px(84. * u))
-                            .rounded_full()
-                            .bg(pal::accent().opacity(0.22))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(style::icon("download", 38. * u, pal::accent_light())),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(30. * u))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.tr("Nothing is downloading", "Şu an bir şey inmiyor")),
-                    )
-                    .child(div().text_size(px(21. * u)).text_color(cpal::muted()).child(self.tr(
-                        "Games and tools show here while they download.",
-                        "Oyunlar ve araçlar inerken burada görünür.",
-                    ))),
-            );
-        }
-        Some(out)
-    }
-
-    /// Where the sidebar's logo stands (the start-up animation lands on it).
     fn logo_y(&self, u: f32) -> f32 {
-        40. * u + 26. * u
+        40. * u + 10. * u + 25. * u * 1.618 / 2.
     }
 
-    /// The sidebar's logo, from the left edge.
-    fn logo_x(&self, u: f32) -> f32 {
-        SIDE_PAD * u + 26. * u
-    }
-
-    /// The sidebar, as on the desktop: the logo, search and the tabs at the top, the last
-    /// played games in the middle, Settings and who plays at the foot.
     fn console_top(&self, f: Frame, cx: &mut Context<Self>) -> Div {
         let u = f.u;
         let tab = self.console.tab();
+        // The tabs are words; the chosen one is white with a short line under it.
+        let mut tabs = div().flex().items_start().gap(px(36. * u));
+        for (ix, screen) in Screen::TABS.into_iter().enumerate() {
+            let label = match screen {
+                Screen::Home => self.tr("Home", "Ana sayfa"),
+                Screen::Library => self.tr("Library", "Kütüphane"),
+                Screen::Stores => self.tr("Stores", "Mağazalar"),
+                Screen::Downloads => self.tr("Downloads", "İndirilenler"),
+                _ => self.tr("Settings", "Ayarlar"),
+            };
+            let on = tab == screen;
+            tabs = tabs.child(
+                div()
+                    .id(("console-tab", ix))
+                    .flex()
+                    .flex_col()
+                    // The short line sits under the middle of the word, as in the design.
+                    .items_center()
+                    .gap(px(6. * u))
+                    .text_size(px(28. * u))
+                    .font_weight(if on {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .cursor_pointer()
+                    .text_color(if on { cpal::text() } else { cpal::muted() })
+                    .when(!on, |d| d.hover(|h| h.text_color(cpal::text_soft())))
+                    .child(label)
+                    .child(div().w(px(28. * u)).h(px(3. * u)).rounded_full().bg(if on {
+                        cpal::text()
+                    } else {
+                        gpui::transparent_black()
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shops.game = None;
+                        this.console_open(screen.clone(), cx)
+                    })),
+            );
+        }
+        // A round glass button; white when the focus is up on it.
         let top = self.console.top;
-        let hint = |pad: &'static str, key: &'static str| {
-            self.console_glyph(if self.console.pad { pad } else { key }, f)
-        };
-        // One line of the sidebar: an icon, its name, a count; the chosen one tinted.
-        let line = |id: (&'static str, usize),
-                    icon: &'static str,
-                    label: String,
-                    on: bool,
-                    focused: bool,
-                    count: Option<String>| {
+        let round = |id: &'static str, icon: &'static str, n: usize| {
+            let focused = top == Some(n);
             div()
                 .id(id)
-                .h(px(62. * u))
-                .px(px(18. * u))
+                .size(px(52. * u))
                 .flex()
-                .flex_none()
                 .items_center()
-                .gap(px(16. * u))
-                .rounded(px(16. * u))
+                .justify_center()
+                .rounded_full()
+                .border_1()
                 .cursor_pointer()
-                .text_size(px(24. * u))
-                .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .map(|d| {
                     if focused {
-                        d.bg(cpal::focus()).text_color(cpal::on_focus())
-                    } else if on {
-                        d.bg(pal::accent().opacity(0.30)).text_color(cpal::text())
+                        d.bg(cpal::focus())
+                            .border_color(gpui::transparent_black())
+                            .shadow(vec![BoxShadow {
+                                color: cpal::focus().opacity(0.3),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(24. * u),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
                     } else {
-                        d.text_color(cpal::text_soft())
+                        d.bg(cpal::glass())
+                            .border_color(cpal::glass_line())
                             .hover(|h| h.bg(cpal::glass_hi()))
                     }
                 })
                 .child(style::icon(
                     icon,
-                    26. * u,
+                    22. * u,
                     if focused {
                         cpal::on_focus()
-                    } else if on {
-                        pal::accent_light()
                     } else {
-                        cpal::muted()
+                        cpal::text()
                     },
                 ))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-                .children(count.map(|c| {
-                    div()
-                        .px(px(10. * u))
-                        .py(px(2. * u))
-                        .rounded_full()
-                        .text_size(px(18. * u))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .bg(if focused {
-                            cpal::on_focus().opacity(0.12)
-                        } else {
-                            cpal::glass_hi()
-                        })
-                        .child(c)
-                }))
         };
-        let head = div()
+        let mut right = div()
             .flex()
-            .flex_none()
             .items_center()
-            .gap(px(14. * u))
-            .h(px(52. * u))
-            .px(px(8. * u))
+            .gap(px(18. * u))
+            .text_size(px(23. * u))
+            .text_color(cpal::text_soft())
             .child(
-                // The start-up animation brings it.
-                div()
-                    .opacity(if self.console.intro.is_some() { 0. } else { 1. })
-                    .child(style::logo(52. * u)),
+                round("console-find", "search", 0).on_click(cx.listener(|this, _, w, cx| {
+                    this.console.pad = false;
+                    this.nav(Nav::Search, w, cx)
+                })),
             )
             .child(
-                div()
-                    .flex_1()
-                    .text_size(px(34. * u))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cpal::text())
-                    .child("Arkor"),
-            )
-            .child(
-                div()
-                    .text_size(px(22. * u))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cpal::text_soft())
-                    .child(clock()),
+                round("console-settings", "settings", 1).on_click(cx.listener(|this, _, _, cx| {
+                    this.shops.game = None;
+                    this.console_open(Screen::Settings, cx)
+                })),
             );
-        // Search, as the desktop's field; up from the first row reaches it.
-        let finding = top == Some(0);
-        let search = div()
-            .id("console-find")
-            .h(px(58. * u))
-            .px(px(18. * u))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12. * u))
-            .rounded(px(16. * u))
-            .border_1()
-            .cursor_pointer()
-            .text_size(px(22. * u))
-            .map(|d| {
-                if finding {
-                    d.bg(cpal::focus())
-                        .border_color(gpui::transparent_black())
-                        .text_color(cpal::on_focus())
-                } else {
-                    d.bg(cpal::glass())
-                        .border_color(cpal::glass_line())
-                        .text_color(cpal::muted())
-                        .hover(|h| h.bg(cpal::glass_hi()))
-                }
-            })
-            .child(style::icon(
-                "search",
-                22. * u,
-                if finding { cpal::on_focus() } else { cpal::muted() },
-            ))
-            .child(div().flex_1().child(self.tr("Search", "Ara")))
-            .child(hint("Y", "Ctrl F").opacity(0.85))
-            .on_click(cx.listener(|this, _, w, cx| {
-                this.console.pad = false;
-                this.nav(Nav::Search, w, cx)
-            }));
-        // The tabs, LB and RB moving between them.
-        let all = self.owned_total();
-        let downloading = arkor_launch::progress::list().len();
-        let mut tabs = div().flex().flex_col().flex_none().gap(px(6. * u)).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(12. * u))
-                .pb(px(6. * u))
-                .child(
-                    div()
-                        .text_size(px(16. * u))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(cpal::muted())
-                        .child(self.tr("MENU", "MENÜ")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6. * u))
-                        .opacity(0.8)
-                        .child(hint("LB", "⇧Tab"))
-                        .child(hint("RB", "Tab")),
-                ),
-        );
-        for (ix, screen) in Screen::TABS.into_iter().enumerate() {
-            let (icon, label, count) = match screen {
-                Screen::Home => ("house", self.tr("Home", "Ana sayfa"), None),
-                Screen::Library => (
-                    "library-big",
-                    self.tr("My games", "Oyunlarım"),
-                    Some(all.to_string()),
-                ),
-                Screen::Stores => ("store", self.tr("Stores", "Mağazalar"), None),
-                Screen::Downloads => (
-                    "download",
-                    self.tr("Downloads", "İndirmeler"),
-                    (downloading > 0).then(|| downloading.to_string()),
-                ),
-                // Settings sit at the foot, as on the desktop.
-                _ => continue,
-            };
-            let on = tab == screen;
-            tabs = tabs.child(
-                line(("console-tab", ix), icon, label.to_string(), on, false, count).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.shops.game = None;
-                        this.console_open(screen.clone(), cx)
-                    }),
-                ),
-            );
-        }
-        // The last played games, a press away.
-        let mut middle = div().flex().flex_col().flex_none().gap(px(4. * u));
-        let recent = self.recent_games();
-        if !recent.is_empty() {
-            middle = middle.child(
-                div()
-                    .px(px(12. * u))
-                    .pt(px(10. * u))
-                    .pb(px(6. * u))
-                    .text_size(px(16. * u))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cpal::muted())
-                    .child(self.tr("CONTINUE PLAYING", "OYNAMAYA DEVAM ET")),
-            );
-            for ix in recent.into_iter().take(3) {
-                let game = &self.games[ix];
-                let id = game.id.to_string();
-                let running = self.running.contains_key(&id);
-                let on = self.console.screen() == Screen::Game(id.clone());
-                middle = middle.child(
-                    div()
-                        .id(("console-recent", ix))
-                        .h(px(58. * u))
-                        .px(px(14. * u))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(14. * u))
-                        .rounded(px(14. * u))
-                        .cursor_pointer()
-                        .when(on, |d| d.bg(pal::accent().opacity(0.30)))
-                        .when(!on, |d| d.hover(|h| h.bg(cpal::glass_hi())))
-                        .child(self.cover_tile(&game.id.id, &game.name, 32. * u, 42. * u))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(21. * u))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(cpal::text_soft())
-                                .child(game.name.clone()),
-                        )
-                        .when(running, |d| {
-                            d.child(div().size(px(10. * u)).rounded_full().bg(pal::success()))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.shops.game = None;
-                            this.console_open(Screen::Game(id.clone()), cx)
-                        })),
-                );
-            }
-        }
-        // What is going on: a newer Arkor, a download.
-        let mut status = div().flex().flex_col().flex_none().gap(px(10. * u));
+        // A newer Arkor.
         if let Some(r) = &self.app_update.available
             && !self.app_update.installing
         {
-            status = status.child(
+            right = right.child(
                 div()
                     .id("console-arkor")
-                    .px(px(16. * u))
-                    .py(px(12. * u))
                     .flex()
                     .items_center()
-                    .gap(px(12. * u))
-                    .rounded(px(14. * u))
-                    .bg(pal::accent().opacity(0.22))
+                    .gap(px(8. * u))
                     .cursor_pointer()
-                    .text_size(px(20. * u))
-                    .text_color(cpal::text())
+                    .text_color(pal::accent_light())
                     .child(style::icon("sparkles", 22. * u, pal::accent_light()))
                     .child(format!("Arkor {}", r.version))
                     .on_click(cx.listener(|this, _, w, cx| {
@@ -1578,79 +1335,18 @@ impl Library {
                     })),
             );
         }
+        // What is downloading.
         let active = arkor_launch::progress::list();
         if let Some(e) = active.iter().find(|e| e.fraction().is_some()) {
-            let share = e.fraction().unwrap_or(0.);
-            status = status.child(
+            right = right.child(
                 div()
-                    .id("console-dl")
-                    .px(px(16. * u))
-                    .py(px(12. * u))
                     .flex()
-                    .flex_col()
+                    .items_center()
                     .gap(px(8. * u))
-                    .rounded(px(14. * u))
-                    .bg(cpal::glass())
-                    .border_1()
-                    .border_color(cpal::glass_line())
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10. * u))
-                            .text_size(px(19. * u))
-                            .child(style::icon("download", 20. * u, pal::accent_light()))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(cpal::text_soft())
-                                    .child(e.label.clone()),
-                            )
-                            .child(self.percent(share)),
-                    )
-                    .child(
-                        div()
-                            .h(px(6. * u))
-                            .rounded_full()
-                            .bg(cpal::glass_hi())
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded_full()
-                                    .w(relative(share.clamp(0.02, 1.)))
-                                    .bg(pal::accent()),
-                            ),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shops.game = None;
-                        this.console_open(Screen::Downloads, cx)
-                    })),
+                    .child(style::icon("download", 22. * u, pal::accent_light()))
+                    .child(self.percent(e.fraction().unwrap_or(0.))),
             );
         }
-        // The foot: Settings, then who plays, the gamepad's battery and the time.
-        let settings_on = tab == Screen::Settings;
-        let settings = line(
-            ("console-settings", 0),
-            "settings-2",
-            self.tr("Settings", "Ayarlar").to_string(),
-            settings_on,
-            top == Some(1),
-            None,
-        )
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.shops.game = None;
-            this.console_open(Screen::Settings, cx)
-        }));
-        let name = self.user_name();
-        let initial = name
-            .chars()
-            .next()
-            .map(|c| c.to_uppercase().to_string())
-            .unwrap_or_default();
-        let mut extras = div().flex().items_center().gap(px(10. * u));
         if let Some(pad) = gamepad::pad()
             && let Some((percent, charging)) = pad.battery
         {
@@ -1665,76 +1361,55 @@ impl Library {
             } else {
                 cpal::text_soft()
             };
-            extras = extras.child(style::icon(icon, 22. * u, color));
-        }
-        let user = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(14. * u))
-            .px(px(10. * u))
-            .child(
+            right = right.child(
                 div()
-                    .size(px(46. * u))
-                    .flex_none()
-                    .rounded_full()
-                    .bg(cpal::text())
+                    .h(px(52. * u))
+                    .px(px(18. * u))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .text_size(px(20. * u))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cpal::on_focus())
-                    .child(initial),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(21. * u))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cpal::text())
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(17. * u))
-                            .text_color(cpal::muted())
-                            .child(self.tr("On this computer", "Bu bilgisayarda")),
-                    ),
-            )
-            .child(extras);
+                    .gap(px(12. * u))
+                    .rounded_full()
+                    .bg(cpal::glass())
+                    .border_1()
+                    .border_color(cpal::glass_line())
+                    .child(style::icon("gamepad-2", 22. * u, color))
+                    .child(style::icon(icon, 22. * u, color)),
+            );
+        }
+        right = right.child(
+            div()
+                .text_size(px(28. * u))
+                .text_color(cpal::text())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(clock()),
+        );
+        let hint = |pad: &'static str, key: &'static str| {
+            self.console_glyph(if self.console.pad { pad } else { key }, f)
+        };
         div()
             .absolute()
-            .left_0()
-            .top_0()
-            .bottom_0()
-            .w(px(SIDE_W * u))
-            .pt(px(40. * u))
-            .pb(px(30. * u))
-            .px(px(SIDE_PAD * u))
+            .top(px(40. * u))
+            .left(px(f.margin))
+            .right(px(f.margin))
             .flex()
-            .flex_col()
-            .gap(px(14. * u))
-            .bg(cpal::glass_dark())
-            .border_r_1()
-            .border_color(cpal::glass_line())
-            .child(head)
-            .child(div().h(px(4. * u)).flex_none())
-            .child(search)
-            .child(div().h(px(8. * u)).flex_none())
-            .child(tabs)
-            .child(middle)
-            .child(div().flex_1().min_h_0())
-            .child(status)
-            .child(settings)
-            .child(div().h(px(1.)).flex_none().bg(cpal::glass_line()))
-            .child(user)
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(20. * u))
+                    .child(
+                        // The start-up animation brings it.
+                        div()
+                            .opacity(if self.console.intro.is_some() { 0. } else { 1. })
+                            .child(style::logo(48. * u)),
+                    )
+                    .child(hint("LB", "⇧Tab").opacity(0.8))
+                    .child(tabs)
+                    .child(hint("RB", "Tab").opacity(0.8)),
+            )
+            .child(right)
     }
 
     /// A button or key as drawn in hints, as in the design's signs: the pad's buttons as
@@ -2001,7 +1676,7 @@ impl Library {
             .absolute()
             .bottom(px(36. * u))
             .left(px(f.margin))
-            .right(px(f.right()))
+            .right(px(f.margin))
             .h(px(56. * u))
             .flex()
             .items_center()
@@ -2151,20 +1826,9 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let u = f.u;
-        // The rows begin a little higher than they show: what glows is not cut off. The
-        // settings' categories stay inside their panel.
-        let list = self.side_kind() == Side::List;
-        let above = if list { 0. } else { 44. * u };
-        let view_h = if list {
-            {
-                // Whole categories only, inside their panel.
-                let room = (f.vh - 120. * u - (top - 2. * u)).max(200. * u);
-                let n = ((room - 24. * u) / (60. * u)).floor().max(1.);
-                n * 60. * u + 12. * u
-            }
-        } else {
-            (f.vh - top - 78. * u).max(100.)
-        };
+        // The rows begin a little higher than they show: what glows is not cut off.
+        let above = 44. * u;
+        let view_h = (f.vh - top - 78. * u).max(100.);
         if rows.is_empty() {
             let text = match self.console.screen() {
                 Screen::Downloads => self.tr("Nothing is downloading", "Şu an bir şey inmiyor"),
@@ -2187,23 +1851,7 @@ impl Library {
         let cols = self.console.cols;
         let mut ys = Vec::with_capacity(rows.len());
         let mut y = 12. * u;
-        // Downloads: what downloads at the left, the updates in a panel at the right.
-        let split = (self.console.screen() == Screen::Downloads)
-            .then(|| updates_start(rows))
-            .flatten();
-        let mut right_y = 12. * u + 118. * u;
         for (ix, r) in rows.iter().enumerate() {
-            if let Some(split) = split
-                && ix >= split
-            {
-                if ix > split && rows[ix - 1].kind == Kind::Pills && r.title.is_some() {
-                    // Under the panel (its buttons and its edge).
-                    right_y += 28. * u;
-                }
-                ys.push(right_y);
-                right_y += self.row_h(r, f, cols);
-                continue;
-            }
             // The glass home: its buttons stand under the large title, not under the rail
             // (lower with larger covers); the cinema's buttons over its rail at the bottom.
             let home = self.console.screen() == Screen::Home;
@@ -2244,7 +1892,7 @@ impl Library {
             ys.push(y);
             y += self.row_h(r, f, cols);
         }
-        let total = y.max(right_y * f32::from(split.is_some() as u8)) + 20. * u;
+        let total = y + 20. * u;
         let mut focus = self.console.focus();
         let row = focus.row.min(rows.len() - 1);
         // A shelf comes to the top; everything else is kept around the middle.
@@ -2296,28 +1944,9 @@ impl Library {
             .right_0()
             .top(px(top - above))
             // On under the footer.
-            .h(px(view_h + above + if list { 0. } else { 78. * u }))
+            .h(px(view_h + above + 78. * u))
             .overflow_hidden();
-        // The updates' panel, under its lines: from its title to its buttons.
-        let panel = split.map(|split| {
-            let end = rows[split..]
-                .iter()
-                .position(|r| r.kind == Kind::Pills)
-                .map_or(rows.len() - 1, |p| split + p);
-            let top_y = ys[split] - 118. * u - focus.scroll + above;
-            let bottom = ys[end] + self.row_h(&rows[end], f, cols) + 28. * u - focus.scroll + above;
-            let waiting = rows[split..end]
-                .iter()
-                .filter(|r| r.items.iter().any(|i| matches!(i.act, Act::Queue(_))))
-                .count();
-            (split, end, waiting, top_y, bottom - top_y)
-        });
         for (ix, r) in rows.iter().enumerate() {
-            if let Some((split, _, waiting, top_y, h)) = panel
-                && ix == split
-            {
-                out = out.child(self.updates_panel(waiting, (top_y, h), f));
-            }
             // The spotlight's buttons are in its card: they do not move.
             let ry = if f.tight && ix == 0 {
                 ys[ix]
@@ -2359,12 +1988,7 @@ impl Library {
             let alone = |r: &Row| r.items.first().is_some_and(is_accent);
             let first = ix == 0 || r.title.is_some() || alone(r) || line(ix - 1).is_none_or(alone);
             let last = line(ix + 1).is_none_or(|n| n.title.is_some() || alone(n)) || alone(r);
-            let right = split.is_some_and(|s| ix >= s);
-            // The updates' lines are one group in their panel.
-            let (first, last) = match panel {
-                Some((split, end, ..)) if (split..=end).contains(&ix) => (ix == split, ix == end),
-                _ => (first, last),
-            };
+            let right = false;
             out = out.child(
                 self.console_row(
                     r,
@@ -2422,13 +2046,9 @@ impl Library {
         // Settings in two columns: the categories in a narrow one at the left, a
         // category's settings in the wide one at the right.
         let side = self.side_kind();
-        let (line_x, line_w) = match side {
-            Side::List => (f.margin + 14. * u, 412. * u),
-            Side::Inside => (f.margin + 500. * u, f.width - 500. * u),
-            Side::None => (f.margin, (1240. * u).min(f.width)),
-        };
-        // A group's title over the right column.
-        if side == Side::Inside
+        let (line_x, line_w) = (f.margin, if side == Side::None { (1240. * u).min(f.width) } else { f.width });
+        // A group's title over its lines.
+        if side != Side::None
             && row.kind == Kind::Line
             && let Some(title) = &row.title
         {
@@ -2541,14 +2161,14 @@ impl Library {
                     // In the settings' right column, like their lines.
                     .left(px(if f.tight && ix == 0 {
                         // In the spotlight's card.
-                        (SIDE_W + 64. + 48.) * u
+                        144. * u
                     } else if side == Side::None {
                         f.margin
                     } else {
                         line_x
                     }))
                     .top(px(top + 8. * u))
-                    .when(side == Side::Inside, |d| {
+                    .when(side != Side::None, |d| {
                         d.w(px(line_w)).flex_wrap().gap_y(px(12. * u))
                     })
                     .flex()
@@ -2569,11 +2189,10 @@ impl Library {
             Kind::Line => {
                 if let Some(item) = row.items.first() {
                     let (style_, line_h) = match side {
-                        Side::List => (LineStyle::Rail, 56. * u),
-                        Side::Inside => (LineStyle::Group(first, last), h - top),
                         Side::None => (LineStyle::Card, h - top - 12. * u),
+                        _ => (LineStyle::Group(first, last), h - top),
                     };
-                    let line = if side == Side::Inside && is_accent(item) {
+                    let line = if side != Side::None && is_accent(item) {
                         self.accent_card(item, ix, glows[0], f, cx)
                     } else {
                         self.console_line_as(item, ("line", ix), glows[0], style_, f, cx)
@@ -2584,7 +2203,7 @@ impl Library {
                             .left(px(line_x))
                             .top(px(top))
                             .w(px(line_w))
-                            .h(px(if is_accent(item) && side == Side::Inside {
+                            .h(px(if is_accent(item) && side != Side::None {
                                 170. * u
                             } else {
                                 line_h
@@ -3276,7 +2895,7 @@ impl Library {
             Value::None => None,
             Value::Text(t) if t.is_empty() => None,
             // A game's categories: how many are on, on a small label.
-            Value::Text(t) if rail && matches!(self.console.screen(), Screen::GameSettings(_)) => {
+            Value::Text(t) if matches!(self.console.screen(), Screen::GameSettings(_)) => {
                 Some(on_badge(t.clone(), focused, u).into_any_element())
             }
             // In a group a cover takes the icon's place; the icon goes with the value.
@@ -3435,6 +3054,25 @@ impl Library {
             .child(match picture {
                 Some(p) => p,
                 None if *icon == "loader-circle" => super::loader::spinner(34. * u, f.still),
+                // A line that says what it is about: its icon on a tile, as on the desktop.
+                None if grouped && !item.sub.is_empty() => div()
+                    .size(px(52. * u))
+                    .flex_none()
+                    .rounded(px(14. * u))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(if focused {
+                        pal::accent()
+                    } else {
+                        pal::accent().opacity(0.22)
+                    })
+                    .child(style::icon(
+                        icon,
+                        24. * u,
+                        if focused { gpui::white() } else { pal::accent_light() },
+                    ))
+                    .into_any_element(),
                 None => style::icon(icon, icon_size * u, icon_color).into_any_element(),
             })
             .child(
@@ -4322,6 +3960,8 @@ pub(super) enum Side {
     List,
     /// One category's settings at the right; the categories, still, at the left.
     Inside,
+    /// Lines in groups under their titles, nothing more (the Downloads screen).
+    Flat,
 }
 
 impl Library {
@@ -4329,6 +3969,7 @@ impl Library {
         match self.console.screen() {
             Screen::Settings | Screen::GameSettings(_) => Side::List,
             Screen::SettingsCat(_) | Screen::GameCat(..) => Side::Inside,
+            Screen::Downloads => Side::Flat,
             _ => Side::None,
         }
     }
@@ -4337,16 +3978,13 @@ impl Library {
     fn side_top(&self) -> Option<f32> {
         // The rows begin 12 points lower (see `console_body`).
         match self.console.screen() {
-            Screen::Settings => Some(142.),
-            Screen::GameSettings(_) => Some(234.),
-            Screen::SettingsCat(_) => Some(249.),
-            Screen::GameCat(..) => Some(324.),
+            Screen::Settings | Screen::SettingsCat(_) => Some(272.),
+            Screen::GameSettings(_) | Screen::GameCat(..) => Some(286.),
             _ => None,
         }
     }
 
-    /// The still parts of a two-column settings screen: its header, the categories at the
-    /// left (inside one), or a look at the focused category (on the list).
+    /// The head of a settings screen: where it is, its title and what it is about.
     fn console_side(
         &mut self,
         item: &Option<Item>,
@@ -4354,323 +3992,124 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let u = f.u;
-        let side = self.side_kind();
-        if side == Side::None {
+        if self.side_kind() == Side::None {
             return None;
         }
         let screen = self.console.screen();
-        let game = match &screen {
-            Screen::GameSettings(id) | Screen::GameCat(id, _) => Some(id.clone()),
-            _ => None,
-        };
-        let mut out = div().absolute().inset_0();
-        // A game's settings: its cover, its name and what this is.
-        if let Some(id) = &game {
-            let name = self
-                .library
+        // What a category shows is read before it is opened, and while it is.
+        if let Some(Act::Screen(Screen::SettingsCat(c))) = item.as_ref().map(|i| &i.act) {
+            self.console_warm(*c, cx);
+        }
+        if let Screen::SettingsCat(c) = &screen {
+            self.console_warm(*c, cx);
+        }
+        let game_name = |this: &Self, id: &str| {
+            this.library
                 .get(id)
                 .map(|g| g.name.to_uppercase())
-                .unwrap_or_default();
-            let art = self.console_art(&Art::Game(id.clone()), "", (48. * u, 72. * u, 8. * u), cx);
-            out = out.child(
+                .unwrap_or_default()
+        };
+        let settings = self.tr("SETTINGS", "AYARLAR").to_string();
+        let (crumb, icon, title, help, cover): (String, Option<&'static str>, String, String, Option<String>) =
+            match &screen {
+                Screen::Settings => (
+                    settings,
+                    None,
+                    self.tr("Arkor, games and this device", "Arkor, oyunlar ve bu cihaz").into(),
+                    self.tr(
+                        "Choose a category. Each one says what is inside it.",
+                        "Bir kategori seç. Her biri içinde ne olduğunu söyler.",
+                    )
+                    .into(),
+                    None,
+                ),
+                Screen::GameSettings(id) => (
+                    game_name(self, id),
+                    None,
+                    self.tr("Game settings", "Oyun ayarları").into(),
+                    self.tr(
+                        "Only for this game; your other games keep theirs.",
+                        "Yalnızca bu oyun için; diğer oyunların kendi ayarları kalır.",
+                    )
+                    .into(),
+                    Some(id.clone()),
+                ),
+                Screen::SettingsCat(c) => {
+                    let (icon, title) = self.app_cat_title(*c);
+                    (settings, Some(icon), title.into(), self.app_cat_help(*c).into(), None)
+                }
+                Screen::GameCat(id, c) => {
+                    let (icon, title) = self.game_cat_title(*c);
+                    (
+                        game_name(self, id),
+                        Some(icon),
+                        title.into(),
+                        self.game_cat_help(*c).into(),
+                        None,
+                    )
+                }
+                _ => return None,
+            };
+        let lead = match (icon, cover) {
+            (Some(icon), _) => Some(
+                div()
+                    .size(px(84. * u))
+                    .flex_none()
+                    .rounded(px(22. * u))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(pal::accent().opacity(0.22))
+                    .child(style::icon(icon, 40. * u, pal::accent_light()))
+                    .into_any_element(),
+            ),
+            (None, Some(id)) => {
+                Some(self.console_art(&Art::Game(id), "", (60. * u, 90. * u, 10. * u), cx))
+            }
+            _ => None,
+        };
+        Some(
+            div().absolute().inset_0().child(
                 div()
                     .absolute()
                     .left(px(f.margin))
-                    .top(px(124. * u))
+                    .top(px(136. * u))
+                    .w(px(f.width))
                     .flex()
                     .items_center()
-                    .gap(px(18. * u))
-                    .child(art)
+                    .gap(px(24. * u))
+                    .children(lead)
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_col()
+                            .gap(px(6. * u))
                             .child(
-                                spaced(&name, 15. * u, 0.12)
+                                spaced(&crumb, 15. * u, 0.12)
                                     .text_size(px(15. * u))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(cpal::muted()),
                             )
                             .child(
                                 div()
-                                    .text_size(px(34. * u))
+                                    .text_size(px(44. * u))
+                                    .line_height(relative(1.15))
                                     .font_weight(FontWeight::BOLD)
-                                    .child(self.tr("Game settings", "Oyun ayarları")),
+                                    .truncate()
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(21. * u))
+                                    .text_color(cpal::muted())
+                                    .truncate()
+                                    .child(help),
                             ),
                     ),
-            );
-        }
-        let right = f.margin + 500. * u;
-        let right_w = f.width - 500. * u;
-        let head_top = if game.is_some() { 228. } else { 140. } * u;
-        let head_size = if game.is_some() { 40. } else { 48. } * u;
-        let panel_top = if game.is_some() { 232. } else { 140. } * u;
-        // As tall as whole categories fit (none is cut at its bottom).
-        let panel_h = {
-            let room = (f.vh - 120. * u - panel_top).max(200. * u);
-            let n = ((room - 24. * u) / (60. * u)).floor().max(1.);
-            n * 60. * u + 24. * u
-        };
-        // A category's title, and under it what it is about.
-        let head = |title: String, help: &'static str| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8. * u))
-                .child(
-                    div()
-                        .text_size(px(head_size))
-                        .line_height(relative(1.2))
-                        .font_weight(FontWeight::BOLD)
-                        .truncate()
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(22. * u))
-                        .text_color(cpal::muted())
-                        .truncate()
-                        .child(help),
-                )
-        };
-        // The categories' glass panel at the left.
-        let panel = || {
-            div()
-                .absolute()
-                .left(px(f.margin))
-                .top(px(panel_top))
-                .w(px(440. * u))
-                .rounded(px(32. * u))
-                .bg(cpal::glass())
-                .border_1()
-                .border_color(cpal::glass_line())
-        };
-        match side {
-            Side::Inside => {
-                if let Screen::SettingsCat(c) = &screen {
-                    self.console_warm(*c, cx);
-                }
-                // The categories, the open one lit.
-                let (cats, title, help) = match &screen {
-                    Screen::SettingsCat(c) => (
-                        self.setting_rows(),
-                        self.app_cat_title(*c).1.to_string(),
-                        self.app_cat_help(*c),
-                    ),
-                    Screen::GameCat(id, c) => (
-                        self.game_setting_rows(id),
-                        self.game_cat_title(*c).1.to_string(),
-                        self.game_cat_help(*c),
-                    ),
-                    _ => (Vec::new(), String::new(), ""),
-                };
-                let open = Act::Screen(screen.clone());
-                // The open one is always in sight.
-                let at = cats
-                    .iter()
-                    .position(|r| r.items.first().is_some_and(|i| i.act == open))
-                    .unwrap_or(0);
-                let fits = ((panel_h - 28. * u) / (60. * u)).floor().max(1.) as usize;
-                let shift = (at + 1).saturating_sub(fits) as f32 * 60. * u;
-                let mut rail = div().mt(px(-shift)).flex().flex_col().gap(px(4. * u));
-                for r in &cats {
-                    let Some(i) = r.items.first() else { continue };
-                    let (icon, value) = match &i.look {
-                        Look::Line { icon, value, .. } => (*icon, value.clone()),
-                        _ => ("circle", Value::None),
-                    };
-                    let on = i.act == open;
-                    let badge = match value {
-                        Value::Text(t) if game.is_some() && !t.is_empty() => Some(t),
-                        _ => None,
-                    };
-                    rail = rail.child(
-                        div()
-                            .flex_none()
-                            .h(px(56. * u))
-                            .pl(px(18. * u))
-                            .pr(px(14. * u))
-                            .flex()
-                            .items_center()
-                            .gap(px(16. * u))
-                            .rounded(px(18. * u))
-                            .text_size(px(22. * u))
-                            .font_weight(if on {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if on { cpal::text() } else { cpal::text_soft() })
-                            .when(on, |d| d.bg(cpal::glass_hi()))
-                            .child(style::icon(
-                                icon,
-                                22. * u,
-                                if on { cpal::text() } else { cpal::muted() },
-                            ))
-                            .child(div().flex_1().min_w_0().truncate().child(i.label.clone()))
-                            .children(badge.map(|t| on_badge(t, false, u))),
-                    );
-                }
-                out = out
-                    .child(
-                        panel()
-                            .h(px(panel_h))
-                            .overflow_hidden()
-                            .p(px(14. * u))
-                            .child(rail),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(right))
-                            .top(px(head_top))
-                            .w(px(right_w))
-                            .child(head(title, help)),
-                    );
-            }
-            Side::List => {
-                // The categories' panel; they are drawn in it as the screen's rows.
-                out = out.child(panel().h(px(panel_h)));
-                // What the focused category shows is read when it is not known yet.
-                if let Some(Act::Screen(Screen::SettingsCat(c))) = item.as_ref().map(|i| &i.act) {
-                    self.console_warm(*c, cx);
-                }
-                // A look at the focused category's settings.
-                let peek = match item.as_ref().map(|i| &i.act) {
-                    Some(Act::Screen(Screen::SettingsCat(c))) => Some((
-                        self.app_cat_title(*c).1.to_string(),
-                        self.app_cat_help(*c),
-                        self.app_cat_rows(*c),
-                    )),
-                    Some(Act::Screen(Screen::GameCat(_, c))) => Some((
-                        self.game_cat_title(*c).1.to_string(),
-                        self.game_cat_help(*c),
-                        self.game_cat_rows(*c),
-                    )),
-                    _ => None,
-                };
-                if let Some((title, help, rows)) = peek {
-                    // The category as it is inside, still: the same groups at the same
-                    // places, so going in changes nothing but the focus.
-                    let open = match item.as_ref().map(|i| i.act.clone()) {
-                        Some(a) => a,
-                        None => Act::Nothing,
-                    };
-                    let rows_top = if game.is_some() { 336. } else { 261. } * u;
-                    let bottom = f.vh - 120. * u;
-                    let mut lines = div()
-                        .absolute()
-                        .left(px(right))
-                        .top(px(rows_top))
-                        .w(px(right_w))
-                        .h(px((bottom - rows_top).max(0.)))
-                        .overflow_hidden();
-                    let mut y = 0.;
-                    let line = |i: usize| rows.get(i).filter(|r| r.kind == Kind::Line);
-                    let alone = |r: &Row| r.items.first().is_some_and(is_accent);
-                    for (ix, r) in rows.iter().enumerate() {
-                        if y > bottom - rows_top {
-                            break;
-                        }
-                        let h = if r.kind == Kind::Line {
-                            group_h(r, u)
-                        } else {
-                            f.row_height(r, self.console.cols)
-                        };
-                        let mut at = div().absolute().left_0().top(px(y)).w(px(right_w)).h(px(h));
-                        let mut top = 0.;
-                        if let Some(t) = &r.title {
-                            at = at.child(
-                                div()
-                                    .absolute()
-                                    .left(px(4. * u))
-                                    .top(px(22. * u))
-                                    .text_size(px(20. * u))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(cpal::muted())
-                                    .child(t.clone()),
-                            );
-                            top = 64. * u;
-                        }
-                        let Some(i) = r.items.first() else { continue };
-                        if r.kind == Kind::Line {
-                            let first = ix == 0
-                                || r.title.is_some()
-                                || alone(r)
-                                || line(ix - 1).is_none_or(alone);
-                            let last = line(ix + 1).is_none_or(|n| n.title.is_some() || alone(n))
-                                || alone(r);
-                            let el = if is_accent(i) {
-                                self.accent_card(i, 9000 + ix, 0., f, cx)
-                            } else {
-                                self.console_line_as(
-                                    i,
-                                    ("peek", ix),
-                                    0.,
-                                    LineStyle::Group(first, last),
-                                    f,
-                                    cx,
-                                )
-                            };
-                            let lh = if is_accent(i) { 170. * u } else { h - top };
-                            at = at.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .top(px(top))
-                                    .w(px(right_w))
-                                    .h(px(lh))
-                                    .child(el),
-                            );
-                        } else {
-                            let mut pills = div()
-                                .absolute()
-                                .left_0()
-                                .top(px(top + 8. * u))
-                                .flex()
-                                .items_center()
-                                .gap(px(12. * u));
-                            for (c, p) in r.items.iter().enumerate() {
-                                pills = pills.child(self.console_pill(
-                                    p,
-                                    ("peek-pill", ix, c),
-                                    0.,
-                                    f,
-                                    cx,
-                                ));
-                            }
-                            at = at.child(pills);
-                        }
-                        lines = lines.child(at);
-                        y += h;
-                    }
-                    // A click on it opens the category; its lines do not answer here.
-                    let go = open.clone();
-                    lines = lines.child(
-                        div()
-                            .id("console-peek")
-                            .absolute()
-                            .inset_0()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.console_do(go.clone(), w, cx)
-                            })),
-                    );
-                    out = out
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(right))
-                                .top(px(head_top))
-                                .w(px(right_w))
-                                .child(head(title, help)),
-                        )
-                        .child(lines);
-                }
-            }
-            Side::None => {}
-        }
-        Some(out)
+            ),
+        )
     }
 }
 
@@ -4829,18 +4268,6 @@ fn weekday(tr: bool) -> &'static str {
 }
 
 /// Where the updates begin among the downloads' rows (Arkor's own line).
-fn updates_start(rows: &[Row]) -> Option<usize> {
-    rows.iter().position(|r| {
-        r.kind == Kind::Line
-            && r.items.first().is_some_and(|i| {
-                i.label.starts_with("Arkor ")
-                    && matches!(
-                        i.act,
-                        Act::CheckArkor | Act::AskArkor | Act::UpdateArkor | Act::Nothing
-                    )
-            })
-    })
-}
 
 impl Library {
     /// How far A is held for `act` (0 when it is not).
@@ -5201,63 +4628,6 @@ impl Library {
             .into_any_element()
     }
 
-    /// A line of the updates' panel: Arkor, or something that has an update.
-    fn is_update_line(&self, r: &Row) -> bool {
-        r.kind == Kind::Line
-            && r.items.first().is_some_and(|i| {
-                matches!(i.act, Act::Queue(_))
-                    || (i.label.starts_with("Arkor ")
-                        && matches!(
-                            i.act,
-                            Act::CheckArkor | Act::AskArkor | Act::UpdateArkor | Act::Nothing
-                        ))
-            })
-    }
-
-    /// The panel of updates: its title and how many are ready (its lines come over it).
-    fn updates_panel(&self, waiting: usize, (y, h): (f32, f32), f: Frame) -> Div {
-        let u = f.u;
-        div()
-            .absolute()
-            .left(px(f.margin + f.width - 600. * u))
-            .top(px(y))
-            .w(px(600. * u))
-            .h(px(h))
-            .p(px(28. * u))
-            .flex()
-            .flex_col()
-            .gap(px(18. * u))
-            .rounded(px(32. * u))
-            .bg(cpal::glass())
-            .border_1()
-            .border_color(cpal::glass_line())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12. * u))
-                    .child(style::icon("circle-arrow-up", 26. * u, cpal::text()))
-                    .child(
-                        div()
-                            .text_size(px(26. * u))
-                            .font_weight(FontWeight::BOLD)
-                            .child(self.tr("Updates", "Güncellemeler")),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(19. * u))
-                    .text_color(cpal::muted())
-                    .child(match (waiting, self.global.language) {
-                        (0, arkor_core::Language::Tr) => "Her şey güncel".to_string(),
-                        (0, arkor_core::Language::En) => "Everything is up to date".to_string(),
-                        (n, arkor_core::Language::Tr) => format!("{n} güncelleme hazır"),
-                        (1, arkor_core::Language::En) => "1 update is ready".to_string(),
-                        (n, arkor_core::Language::En) => format!("{n} updates are ready"),
-                    }),
-            )
-    }
-
     /// One row of the downloads screen.
     #[allow(clippy::too_many_arguments)]
     fn download_row(
@@ -5271,24 +4641,24 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Div {
         let u = f.u;
-        let left_w = f.width - 628. * u;
-        let (x, w) = if right {
-            (f.margin + f.width - 600. * u, 600. * u)
-        } else {
-            (f.margin, left_w)
-        };
+        let _ = right;
+        let (x, w) = (f.margin, f.width);
         let mut top = 0.;
-        if let Some(title) = row.title.as_ref().filter(|_| !self.is_update_line(row)) {
-            out = out.child(
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(32. * u))
-                    .text_size(px(24. * u))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.clone()),
-            );
-            top = 76. * u;
+        // A group's title (lines have theirs drawn already, as in the settings).
+        if let Some(title) = &row.title {
+            if row.kind != Kind::Line {
+                out = out.child(
+                    div()
+                        .absolute()
+                        .left(px(x + 4. * u))
+                        .top(px(22. * u))
+                        .text_size(px(20. * u))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cpal::muted())
+                        .child(title.clone()),
+                );
+            }
+            top = 64. * u;
         }
         let place = |d: AnyElement, y: f32, x: f32, w: f32, h: f32| {
             div()
@@ -5299,24 +4669,6 @@ impl Library {
                 .h(px(h))
                 .child(d)
         };
-        // The updates' panel: its lines, and its buttons.
-        if right && self.is_update_line(row) {
-            let item = &row.items[0];
-            let line = self.update_line(item, ix, glows[0], f, cx);
-            out = out.child(place(line, 0., x + 28. * u, w - 56. * u, 56. * u));
-            if !last {
-                out = out.child(
-                    div()
-                        .absolute()
-                        .left(px(x + 28. * u))
-                        .top(px(74. * u))
-                        .w(px(w - 56. * u))
-                        .h(px(1.))
-                        .bg(cpal::glass_line()),
-                );
-            }
-            return out;
-        }
         if row.kind == Kind::Pills
             && row
                 .items
@@ -5327,11 +4679,13 @@ impl Library {
             for (col, item) in row.items.iter().enumerate() {
                 line = line.child(self.toolbar_button(item, (ix, col), glows[col], f, cx));
             }
+            // Buttons under lines stand a little apart from them; the tabs do not.
+            let apart = if ix > 0 { 16. * u } else { 0. };
             return out.child(
                 div()
                     .absolute()
-                    .left(px(x + if right { 28. * u } else { 0. }))
-                    .top(px(top))
+                    .left(px(x))
+                    .top(px(top + apart))
                     .child(line),
             );
         }
@@ -5351,76 +4705,17 @@ impl Library {
             let card = self.download_card(item, ix, glows[0], f, cx);
             return out.child(place(card, top, x, w, 260. * u));
         }
-        // What waits, one group; what is installed, a card each.
-        let style_ = if matches!(item.act, Act::ToolMenu(_)) {
-            LineStyle::Card
-        } else {
-            LineStyle::Group(first, last)
-        };
-        let line_h = if style_ == LineStyle::Card { 80. } else { 96. } * u;
-        let line = self.console_line_as(item, ("line", ix), glows[0], style_, f, cx);
+        // Everything else: lines in groups, as the settings are.
+        let line_h = group_h(row, u) - top;
+        let line = self.console_line_as(
+            item,
+            ("line", ix),
+            glows[0],
+            LineStyle::Group(first, last),
+            f,
+            cx,
+        );
         out.child(place(line, top, x, w, line_h))
-    }
-
-    /// A line of the updates' panel: the name, and from which version to which.
-    fn update_line(
-        &self,
-        item: &Item,
-        ix: usize,
-        glow: f32,
-        f: Frame,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let u = f.u;
-        let focused = glow > 0.5;
-        let value = match &item.look {
-            Look::Line {
-                value: Value::Text(t) | Value::Choice(t),
-                ..
-            } => t.clone(),
-            _ => String::new(),
-        };
-        let act = item.act.clone();
-        div()
-            .id(("console-update", ix))
-            .size_full()
-            .px(px(14. * u))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16. * u))
-            .rounded(px(16. * u))
-            .cursor_pointer()
-            .when(focused, |d| d.bg(cpal::focus()))
-            .when(!focused, |d| d.hover(|h| h.bg(cpal::glass())))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(21. * u))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if focused {
-                        cpal::on_focus()
-                    } else {
-                        cpal::text()
-                    })
-                    .child(item.label.clone()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(18. * u))
-                    .text_color(if focused {
-                        cpal::on_focus().opacity(0.7)
-                    } else {
-                        cpal::text_soft()
-                    })
-                    .child(value),
-            )
-            .on_click(cx.listener(move |this, _, w, cx| {
-                this.console_click(false, (ix, 0), act.clone(), w, cx)
-            }))
-            .into_any_element()
     }
 
     /// Something that is done downloading: a small card with its cover and when.
@@ -5710,28 +5005,29 @@ impl Library {
     /// How tall a row is: the settings' lines are packed into groups.
     fn row_h(&self, r: &Row, f: Frame, cols: usize) -> f32 {
         let u = f.u;
-        if self.console.screen() == Screen::Downloads {
-            let head = if r.title.is_some() { 76. } else { 0. };
-            let item = r.items.first();
-            let card = item.is_some_and(|i| i.progress.is_some());
-            return u * match r.kind {
-                // The updates' lines and buttons, in their panel.
-                _ if self.is_update_line(r) => 93.,
-                Kind::Pills if r.items.iter().any(|i| matches!(i.look, Look::Line { .. })) => {
-                    head + 72.
-                }
-                Kind::Pills => 56.,
-                Kind::Line if card => head + 292.,
-                Kind::Line if item.is_some_and(|i| matches!(i.act, Act::ToolMenu(_))) => head + 92.,
-                _ => head + 96.,
-            };
+        // The Downloads screen's tabs, a little apart from what is under them.
+        if r.kind == Kind::Pills && r.items.iter().any(|i| matches!(i.act, Act::DlView(_))) {
+            return 100. * u;
+        }
+        // Something downloading: a large card with its cover.
+        if self.console.screen() == Screen::Downloads
+            && r.kind == Kind::Line
+            && r.items.first().is_some_and(|i| i.progress.is_some())
+        {
+            return (if r.title.is_some() { 64. } else { 0. } + 292.) * u;
+        }
+        // What is done: small cards side by side, under their title.
+        if self.console.screen() == Screen::Downloads
+            && r.kind == Kind::Pills
+            && r.items.iter().any(|i| matches!(i.look, Look::Line { .. }))
+        {
+            return (if r.title.is_some() { 64. } else { 0. } + 88.) * u;
         }
         match self.side_kind() {
-            Side::List if r.kind == Kind::Line => 60. * u,
-            Side::Inside if r.kind == Kind::Line => group_h(r, u),
-            // Buttons in the right column go on to a second line when they do not fit.
-            Side::Inside if r.kind == Kind::Pills => {
-                let lines = pill_lines(r, f.width - 500. * u, u);
+            Side::List | Side::Inside | Side::Flat if r.kind == Kind::Line => group_h(r, u),
+            // Buttons go on to a second line when they do not fit.
+            Side::List | Side::Inside | Side::Flat if r.kind == Kind::Pills => {
+                let lines = pill_lines(r, f.width, u);
                 f.row_height(r, cols) + (lines - 1.) * 76. * u
             }
             _ => f.row_height(r, cols),
@@ -6167,7 +5463,7 @@ impl Library {
             None => (120., 598.),
         };
         let left = if style == Some(HomeStyle::Spotlight) {
-            SIDE_W + 64. + 48.
+            144.
         } else {
             f.margin / u
         };
@@ -6175,13 +5471,7 @@ impl Library {
             .absolute()
             .left(px(left * u))
             .top(px(top * u))
-            .w(px((1040. * u)
-                .min(f.width)
-                .min(if style == Some(HomeStyle::Spotlight) {
-                    spot_card_w(f.vw, u) - 96. * u
-                } else {
-                    f.width
-                })))
+            .w(px((1040. * u).min(f.width)))
             .h(px((bottom - top) * u))
             .flex()
             .flex_col()
@@ -6223,9 +5513,9 @@ impl Library {
         let room = gpui::Hsla::from(gpui::rgb(0x05080d));
         div()
             .absolute()
-            .left(px(f.margin))
+            .left(px(96. * u))
             .top(px(128. * u))
-            .w(px(spot_card_w(f.vw, u)))
+            .w(px(1130. * u))
             .h(px(820. * u))
             .rounded(px(radius))
             .bg(room)

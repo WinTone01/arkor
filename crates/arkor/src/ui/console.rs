@@ -331,6 +331,8 @@ pub(super) enum Act {
     AskRemoveTool(String),
     RemoveTool(String),
     CheckUpdates,
+    /// One of the Downloads screen's tabs: what downloads, updates, what is installed.
+    DlView(usize),
     UpdateAll,
     ProtonVariant(usize),
     InstallRelease(String),
@@ -547,7 +549,7 @@ impl Row {
         }
     }
 
-    fn titled(title: impl Into<String>, kind: Kind, items: Vec<Item>) -> Self {
+    pub(super) fn titled(title: impl Into<String>, kind: Kind, items: Vec<Item>) -> Self {
         Row {
             title: Some(title.into()),
             kind,
@@ -743,6 +745,8 @@ impl Launch {
 #[derive(Default)]
 pub(super) struct Console {
     pub(super) on: bool,
+    /// The Downloads screen's tab (see `Act::DlView`).
+    pub(super) dl_view: usize,
     /// The sections, with what was opened from them on top.
     stack: Vec<Screen>,
     focus: HashMap<Screen, Focus>,
@@ -992,7 +996,19 @@ impl Library {
                     Vec::new()
                 }
             }
-            Screen::SettingsCat(c) => self.app_cat_rows(c),
+            Screen::SettingsCat(c) => {
+                // Every setting says what it does under its name.
+                let mut rows = self.app_cat_rows(c);
+                for item in rows.iter_mut().flat_map(|r| r.items.iter_mut()) {
+                    if item.sub.is_empty()
+                        && matches!(item.look, Look::Line { .. })
+                        && let Act::Opt(o) = &item.act
+                    {
+                        item.sub = self.app_opt_help(o).to_string();
+                    }
+                }
+                rows
+            }
             Screen::Steam(app, page) => self.steam_page_rows(app, page),
             Screen::Saves(id) => self.saves_rows(&id),
             Screen::Mods(id) => self.mods_rows(&id),
@@ -1454,6 +1470,75 @@ impl Library {
     }
 
     fn download_rows(&self) -> Vec<Row> {
+        let view = self.console.dl_view;
+        let waiting = self
+            .downloads
+            .updates
+            .iter()
+            .filter(|u| !downloads::pending(&u.key))
+            .count()
+            + usize::from(self.app_update.available.is_some());
+        let busy = progress::list().len() + downloads::items().len();
+        let count = |label: &str, n: usize| {
+            if n > 0 {
+                format!("{label}  {n}")
+            } else {
+                label.to_string()
+            }
+        };
+        let tabs = vec![
+            Item::pill(
+                Act::DlView(0),
+                "download",
+                count(self.tr("Downloads", "İndirmeler"), busy),
+                view == 0,
+            ),
+            Item::pill(
+                Act::DlView(1),
+                "circle-arrow-up",
+                count(self.tr("Updates", "Güncellemeler"), waiting),
+                view == 1,
+            ),
+            Item::pill(
+                Act::DlView(2),
+                "package",
+                self.tr("Installed", "Kurulu"),
+                view == 2,
+            ),
+        ];
+        let mut rows = vec![Row::new(Kind::Pills, tabs)];
+        match view {
+            1 => rows.extend(self.console_update_rows()),
+            2 => rows.extend(self.console_installed_rows()),
+            _ => {
+                // A newer Arkor is worth a look from here too.
+                if self.app_update.available.is_some() {
+                    rows.push(self.console_arkor_row());
+                }
+                let before = rows.len();
+                rows.extend(self.downloading_rows());
+                if rows.len() == before {
+                    let mut empty = Item::line(
+                        Act::DlView(1),
+                        "circle-check",
+                        self.tr("Nothing is downloading", "Şu an bir şey inmiyor"),
+                        Value::None,
+                    );
+                    empty.sub = self
+                        .tr(
+                            "Games and tools show here while they download.",
+                            "Oyunlar ve araçlar inerken burada görünür.",
+                        )
+                        .into();
+                    rows.push(Row::new(Kind::Line, vec![empty]));
+                }
+            }
+        }
+        rows
+    }
+
+    /// What downloads now, what waits, and what was done lately.
+    fn downloading_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let art =
             |key: &str| shops::parse_key(key).map(|(shop, id, _)| Art::Shop(shop, id.to_string()));
@@ -1559,7 +1644,6 @@ impl Library {
                 done,
             ));
         }
-        rows.extend(self.console_tool_rows());
         rows
     }
 
@@ -2558,6 +2642,14 @@ impl Library {
                 vec![Screen::Library]
             }
             Some(s) => match s.split_once('/') {
+                Some(("downloads", tab)) => {
+                    self.console.dl_view = match tab {
+                        "updates" => 1,
+                        "installed" => 2,
+                        _ => 0,
+                    };
+                    vec![Screen::Downloads]
+                }
                 Some(("game", id)) => vec![Screen::Library, Screen::Game(id.into())],
                 Some(("trouble", id)) => vec![
                     Screen::Library,
@@ -2979,6 +3071,19 @@ impl Library {
                 ] {
                     if c != AppCat::Display || arkor_launch::system::has("kscreen-doctor") {
                         self.sys_load(c, cx);
+                    }
+                }
+            }
+            // Something downloads: the focus starts on it, not on the tabs above.
+            Screen::Downloads if !same && self.console.dl_view == 0 => {
+                let rows = self.console_rows();
+                let busy = rows.get(1).and_then(|r| r.items.first()).is_some_and(|i| {
+                    matches!(i.act, Act::DownloadMenu(_) | Act::SteamDownload(_))
+                });
+                if busy {
+                    let focus = self.console.focus.entry(screen.clone()).or_default();
+                    if focus.row == 0 {
+                        focus.set(1, 0);
                     }
                 }
             }
@@ -3960,7 +4065,7 @@ impl Library {
                 }
             }
             Act::GameLanguage => Cue::Open,
-            Act::ShopTab(_) | Act::Filter(_) | Act::ProtonVariant(_) => Cue::Tab,
+            Act::ShopTab(_) | Act::Filter(_) | Act::ProtonVariant(_) | Act::DlView(_) => Cue::Tab,
             Act::Opt(o) => match self.opt_value(o) {
                 Value::Switch(true) => Cue::Off,
                 Value::Switch(false) => Cue::On,
@@ -4333,6 +4438,7 @@ impl Library {
                 self.remove_installed(&id, cx);
             }
             Act::CheckUpdates => self.check_tool_updates(cx),
+            Act::DlView(n) => self.console.dl_view = n.min(2),
             Act::UpdateAll => self.downloads_update_all(cx),
             Act::ProtonVariant(i) => {
                 if let Some(v) = arkor_launch::proton_dl::Variant::ALL.get(i).copied() {

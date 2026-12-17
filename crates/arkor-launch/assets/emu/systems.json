@@ -986,7 +986,8 @@
         "nintendo switch"
       ],
       "engines": [
-        "ryujinx"
+        "ryujinx",
+        "eden"
       ]
     },
     {

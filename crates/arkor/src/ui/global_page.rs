@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use gpui::{Context, Div, PathPromptOptions, Window, div, prelude::*, px};
 
-use super::widgets::{self, theme::*};
+use super::widgets;
 use super::{Library, i18n};
 
 /// Tabs of the Settings page.
@@ -15,7 +15,6 @@ pub(super) enum SettingsTab {
     Appearance,
     Defaults,
     Integrations,
-    Backups,
     Shortcuts,
     Privacy,
     Clips,
@@ -24,7 +23,7 @@ pub(super) enum SettingsTab {
 
 impl SettingsTab {
     /// In the order the overview and the list beside each part show them.
-    pub(super) const ALL: [SettingsTab; 9] = [
+    pub(super) const ALL: [SettingsTab; 8] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Shortcuts,
@@ -33,7 +32,6 @@ impl SettingsTab {
         SettingsTab::Clips,
         SettingsTab::Integrations,
         SettingsTab::Privacy,
-        SettingsTab::Backups,
     ];
 
     /// The groups the parts are shown under, by what they are about.
@@ -56,11 +54,7 @@ impl SettingsTab {
         (
             "Connections and data",
             "Bağlantılar ve veriler",
-            &[
-                SettingsTab::Integrations,
-                SettingsTab::Privacy,
-                SettingsTab::Backups,
-            ],
+            &[SettingsTab::Integrations, SettingsTab::Privacy],
         ),
     ];
 
@@ -74,7 +68,6 @@ impl SettingsTab {
             SettingsTab::Clips => "circle-play",
             SettingsTab::Integrations => "link",
             SettingsTab::Privacy => "eye-off",
-            SettingsTab::Backups => "archive",
         }
     }
 }
@@ -420,12 +413,6 @@ impl Library {
                         )))
                         .child(discord_id),
                 ),
-            SettingsTab::Backups => div()
-                .flex()
-                .flex_col()
-                .gap(px(20.))
-                .child(self.render_backup(cx))
-                .child(self.render_sync_settings(cx)),
             SettingsTab::Shortcuts => self.render_shortcut_list(),
         };
         let (title, lead) = self.settings_tab_text(tab);
@@ -1271,7 +1258,7 @@ impl Library {
             .collect()
     }
 
-    fn backup_now(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn backup_now(&mut self, cx: &mut Context<Self>) {
         let dest = self.global.backup.dest_dir();
         let prefixes = if self.backup_prefixes {
             self.own_prefixes()
@@ -1299,226 +1286,5 @@ impl Library {
             });
         })
         .detach();
-    }
-
-    fn render_backup(&mut self, cx: &mut Context<Self>) -> Div {
-        let b = self.global.backup.clone();
-        let every = |ix: usize, days: u32, label: &'static str, cx: &mut Context<Self>| {
-            widgets::chip(("backup-every", ix), label, b.every_days == days).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.global.backup.every_days = days;
-                    this.save();
-                    cx.notify();
-                },
-            ))
-        };
-        use super::style::{self, pal};
-        let row = |title: &'static str, desc: String, right: gpui::AnyElement| {
-            style::row(title, desc, Some(right)).into_any_element()
-        };
-        let chips = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(every(0, 0, self.tr("Off", "Kapalı"), cx))
-            .child(every(1, 1, self.tr("Daily", "Günlük"), cx))
-            .child(every(2, 7, self.tr("Weekly", "Haftalık"), cx))
-            .child(every(3, 30, self.tr("Monthly", "Aylık"), cx));
-        // The newest backup in the folder: when and how big.
-        let last = std::fs::read_dir(b.dest_dir())
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                let m = e.metadata().ok()?;
-                let at = m.modified().ok()?;
-                m.is_file().then_some((at, m.len()))
-            })
-            .max_by_key(|(t, _)| *t);
-        let last_text = match last {
-            Some((t, size)) => {
-                let secs = t.elapsed().map(|d| d.as_secs()).unwrap_or(0);
-                format!(
-                    "{}  ·  {}",
-                    super::game_page::ago(secs, self.global.language),
-                    arkor_launch::progress::human_bytes(size)
-                )
-            }
-            None => self.tr("None yet.", "Henüz yok.").to_string(),
-        };
-        let mut rows = vec![
-            row(
-                self.tr("Back up my settings", "Ayarlarımı yedekle"),
-                self.tr(
-                    "Game profiles and Arkor's settings, on their own. Checked when Arkor starts.",
-                    "Oyun profilleri ve Arkor ayarları, kendiliğinden. Arkor açılırken kontrol edilir.",
-                )
-                .into(),
-                chips.into_any_element(),
-            ),
-        ];
-        if b.every_days > 0 {
-            rows.push(row(
-                self.tr("Keep", "Sakla"),
-                self.tr(
-                    "Older automatic backups are deleted.",
-                    "Daha eski otomatik yedekler silinir.",
-                )
-                .into(),
-                widgets::stepper_control(
-                    b.keep.to_string(),
-                    widgets::step_button("keep-", "−").on_click(cx.listener(|this, _, _, cx| {
-                        this.global.backup.keep = this.global.backup.keep.saturating_sub(1).max(1);
-                        this.save();
-                        cx.notify();
-                    })),
-                    widgets::step_button("keep+", "+").on_click(cx.listener(|this, _, _, cx| {
-                        this.global.backup.keep = (this.global.backup.keep + 1).min(50);
-                        this.save();
-                        cx.notify();
-                    })),
-                )
-                .into_any_element(),
-            ));
-        }
-        rows.push(row(
-            self.tr("Last backup", "Son yedek"),
-            last_text,
-            style::tag(
-                if last.is_some() { self.tr("Done", "Tamamlandı") } else { self.tr("None", "Yok") },
-                pal::accent(),
-            )
-            .into_any_element(),
-        ));
-        rows.push(row(
-            self.tr("Backup folder", "Yedekleme klasörü"),
-            b.dest_dir().display().to_string(),
-            style::go_button("backup-dest", self.tr("Change", "Değiştir"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let title = this.tr("Choose the backup folder", "Yedek klasörünü seç");
-                    this.prompt_path(true, title, cx, |this, path, _| {
-                        this.global.backup.dest = Some(path);
-                        this.save();
-                    });
-                }))
-                .into_any_element(),
-        ));
-        rows.push(row(
-            self.tr("Include Arkor's prefixes", "Arkor'un prefix'lerini dahil et"),
-            self.tr(
-                "Game installs inside them make the file large.",
-                "İçlerindeki oyun kurulumları dosyayı büyütür.",
-            )
-            .into(),
-            widgets::switch(self.backup_prefixes)
-                .id("backup-prefixes")
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.backup_prefixes = !this.backup_prefixes;
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ));
-        rows.push(row(
-            self.tr("Use on another computer", "Başka bir bilgisayarda kullan"),
-            self.tr("Sync your settings between devices.", "Ayarlarını cihazların arasında eşitle.").into(),
-            style::go_button("backup-sync", self.tr("Sync", "Eşitleme"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open(Some("settings#privacy"));
-                    cx.notify();
-                }))
-                .into_any_element(),
-        ));
-        if let Some(ix) = self.recent_games().first().copied()
-            && let Some(g) = self.games.get(ix)
-        {
-            rows.push(row(
-                self.tr("Game saves", "Oyun kayıtlarını ara"),
-                self.tr(
-                    "Manage save backups on the game's own page.",
-                    "İlerleme yedeklerini ilgili oyun sayfasından yönet.",
-                )
-                .into(),
-                style::go_button("backup-game", g.name.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select(super::Selection::Game(ix), cx);
-                    }))
-                    .into_any_element(),
-            ));
-        }
-        let now_card = div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(style::rows_card(None, rows))
-            .child(
-                div().flex().child(
-                    style::icon_label_button(
-                        "backup-now",
-                        "hard-drive",
-                        self.tr("Back up now", "Şimdi yedekle"),
-                        true,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.backup_now(cx))),
-                ),
-            );
-        let auto = div();
-        let card = widgets::section(self.tr("Restore", "Geri yükle"));
-        let restore = match self.restore_pending.clone() {
-            None => card.child(
-                div().flex().child(
-                    widgets::chip("backup-restore", self.tr("Restore…", "Geri yükle…"), false)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let title = this.tr("Choose an Arkor backup", "Bir Arkor yedeği seç");
-                            this.prompt_path(false, title, cx, |this, path, _| {
-                                this.restore_pending = Some(path)
-                            });
-                        })),
-                ),
-            ),
-            Some(file) => card
-                .child(div().text_sm().text_color(ACCENT()).child(format!(
-                    "{} {} ",
-                    self.tr(
-                        "Replace the current settings and library with",
-                        "Mevcut ayarları ve kütüphaneyi şununla değiştir:"
-                    ),
-                    file.display()
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            widgets::chip("restore-yes", self.tr("Restore", "Geri yükle"), true)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let result = arkor_core::backup::restore(&file);
-                                    this.restore_pending = None;
-                                    if result.is_ok() {
-                                        this.global = arkor_core::Global::load_or_import()
-                                            .unwrap_or_default();
-                                        this.reload_games();
-                                    }
-                                    this.report(result);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            widgets::chip("restore-no", self.tr("Cancel", "Vazgeç"), false)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.restore_pending = None;
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(now_card)
-            .child(auto)
-            .child(restore)
     }
 }

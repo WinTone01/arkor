@@ -43,7 +43,7 @@ pub(super) struct Palette {
     selected: usize,
 }
 
-fn fold(s: &str) -> String {
+pub(super) fn fold(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {
@@ -64,12 +64,12 @@ impl Library {
         let mut out: Vec<(&'static str, String, Do)> = [
             ("library-big", Nav::Library),
             ("plus", Nav::Add),
-            ("store", Nav::Shops),
             ("wine", Nav::Protons),
             ("joystick", Nav::Emulators),
             ("chart-column", Nav::Stats),
             ("gauge", Nav::Overlay),
             ("chart-line", Nav::Bench),
+            ("archive", Nav::Backups),
             ("hard-drive-download", Nav::Downloads),
             ("cpu", Nav::System),
             ("settings", Nav::Settings),
@@ -232,7 +232,16 @@ impl Library {
         let selected = p.selected;
         let lines = self.palette_matches();
         let recent: Vec<usize> = self.recent_games().into_iter().take(1).collect();
-        let mut list = div().flex().flex_col().px(px(12.)).pb(px(12.));
+        let mut list = div()
+            .id("palette-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .px(px(12.))
+            .pt(px(8.))
+            .pb(px(12.));
         for (ix, (_, text, what)) in lines.into_iter().enumerate() {
             let on = ix == selected;
             let (title, desc, button): (String, String, &'static str) = match &what {
@@ -241,7 +250,11 @@ impl Library {
                     match nav {
                         Nav::Add => self.tr("From a store or your computer.", "Mağazadan veya bilgisayarından."),
                         Nav::Downloads => self.tr("Downloads and updates.", "İndirmeler ve güncellemeler."),
-                        Nav::Settings => self.tr("Appearance, connections and backups.", "Görünüm, bağlantılar ve yedekler."),
+                        Nav::Settings => self.tr("Appearance, connections and privacy.", "Görünüm, bağlantılar ve gizlilik."),
+                        Nav::Backups => self.tr("Backups and sync between computers.", "Yedekler ve bilgisayarlar arası eşitleme."),
+                        Nav::Emulators => self.tr("Emulators and ROMs.", "Emülatörler ve ROM'lar."),
+                        Nav::Protons => self.tr("Proton and Wine versions.", "Proton ve Wine sürümleri."),
+                        Nav::Bench => self.tr("Recorded FPS runs.", "Kaydedilen FPS ölçümleri."),
                         Nav::Library => self.tr("All your games.", "Tüm oyunların."),
                         Nav::Stats => self.tr("When and what you played.", "Ne zaman ne oynadığın."),
                         _ => self.tr("Go to the page.", "Sayfaya git."),
@@ -282,6 +295,7 @@ impl Library {
                     .gap_4()
                     .px(px(12.))
                     .py(px(10.))
+                    .flex_none()
                     .rounded(px(10.))
                     .cursor_pointer()
                     .when(on, |d| d.bg(pal::accent().opacity(0.12)))
@@ -333,6 +347,9 @@ impl Library {
                         )
                         // Clicks inside do not close it.
                         .on_click(|_, _, cx| cx.stop_propagation())
+                        // Solid, whatever the glass style: the page must not show through.
+                        .bg(pal::card())
+                        .shadow_lg()
                         .w(px(640.))
                         .max_h(px(640.))
                         .flex()
@@ -340,6 +357,7 @@ impl Library {
                         .overflow_hidden()
                         .child(
                             div()
+                                .flex_none()
                                 .px(px(24.))
                                 .pt(px(22.))
                                 .pb(px(14.))
@@ -359,6 +377,7 @@ impl Library {
                                 )))
                                 .child(div().pt(px(8.)).child(input)),
                         )
+                        .child(div().h(px(1.)).flex_none().bg(pal::border()))
                         .child(list),
                 ),
         )

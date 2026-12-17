@@ -503,7 +503,11 @@ impl Library {
         if self.system.info.is_none() && !self.system.loading {
             self.scan_system(cx);
         }
-        let all = self.tool_catalog();
+        let all: Vec<Tool> = self
+            .tool_catalog()
+            .into_iter()
+            .filter(|t| self.page_matches("tools", &t.name))
+            .collect();
         let required: Vec<&Tool> = all.iter().filter(|t| t.cat == Cat::Required).collect();
         let heading = |title: &'static str, lead: &'static str| {
             div()
@@ -529,7 +533,9 @@ impl Library {
                     "Windows oyunlarının açılması için gerekenler. Arkor bunları güncel tutar.",
                 ),
             ))
-            .child(self.tool_group(0, Cat::Required, &required, cx))
+            .when(!required.is_empty(), |d| {
+                d.child(self.tool_group(0, Cat::Required, &required, cx))
+            })
             .children(self.required_note(required.iter().any(|t| t.version.is_none()), cx))
             .child(proton_list)
             .child(div().h(px(8.)))

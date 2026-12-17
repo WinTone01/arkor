@@ -185,7 +185,8 @@ impl Library {
     }
 
     /// The Downloads screen's part below the queue: updates, then what is installed.
-    pub(super) fn console_tool_rows(&self) -> Vec<Row> {
+    /// The Downloads screen's Updates tab: Arkor, what has an update, and the buttons.
+    pub(super) fn console_update_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         let checking = self.downloads_checking();
         let mut pills = vec![Item::pill(
@@ -220,22 +221,54 @@ impl Library {
         }
         // Arkor and what has an update, then the buttons under them.
         let mut arkor = self.console_arkor_row();
-        arkor.title = Some(self.tr("Updates", "Güncellemeler").into());
+        arkor.title = Some(self.tr("Arkor", "Arkor").into());
+        if arkor.items[0].sub.is_empty() {
+            arkor.items[0].sub = self
+                .tr("The version on this computer.", "Bu bilgisayardaki sürüm.")
+                .into();
+        }
         rows.push(arkor);
-        for u in waiting {
+        let any = !waiting.is_empty();
+        for (n, u) in waiting.into_iter().enumerate() {
             let value = if u.latest.is_empty() {
                 self.tr("Update", "Güncelle").to_string()
             } else {
                 format!("{} → {}", u.installed, u.latest)
             };
-            rows.push(self.line(
+            let mut row = self.line(
                 Act::Queue(u.key.clone()),
                 "circle-arrow-up",
                 &u.label,
                 Value::Text(value),
-            ));
+            );
+            if n == 0 {
+                row.title = Some(self.tr("Tools with an update", "Güncellemesi olan araçlar").into());
+            }
+            rows.push(row);
+        }
+        if !any {
+            let mut row = self.line(
+                Act::Nothing,
+                "circle-check",
+                self.tr("Your tools are up to date", "Araçların güncel"),
+                Value::None,
+            );
+            row.title = Some(self.tr("Tools", "Araçlar").into());
+            row.items[0].sub = self
+                .tr(
+                    "Proton, DXVK and the rest are checked when you press Check.",
+                    "Proton, DXVK ve diğerleri Denetle'ye basınca kontrol edilir.",
+                )
+                .into();
+            rows.push(row);
         }
         rows.push(Row::new(Kind::Pills, pills));
+        rows
+    }
+
+    /// The Downloads screen's Installed tab: everything Arkor and the system have put in.
+    pub(super) fn console_installed_rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
         for (n, t) in self.installed_things().into_iter().enumerate() {
             let mut row = self.line(Act::ToolMenu(t.id.clone()), t.icon, &t.title, Value::None);
             row.items[0].sub = t.detail.clone();

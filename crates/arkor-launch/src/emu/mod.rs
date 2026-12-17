@@ -83,6 +83,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("flycast", include_str!("../../assets/emu/flycast.json")),
     ("vita3k", include_str!("../../assets/emu/vita3k.json")),
     ("ryujinx", include_str!("../../assets/emu/ryujinx.json")),
+    ("eden", include_str!("../../assets/emu/eden.json")),
     ("anyps5", include_str!("../../assets/emu/anyps5.json")),
 ];
 

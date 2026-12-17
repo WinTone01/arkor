@@ -113,18 +113,11 @@ pub(super) enum Nav {
     Downloads,
     System,
     Settings,
-    /// Settings → Backups and sync, straight from the sidebar.
+    /// The Backups page (backups and sync).
     Backups,
 }
 
 impl Library {
-    /// Settings → Backups and sync, which the sidebar's Backups opens.
-    fn in_backups(&self) -> bool {
-        self.selection == Some(Selection::Global)
-            && !self.global_hud_tab
-            && self.settings_tab == super::global_page::SettingsTab::Backups
-    }
-
     fn in_library(&self) -> bool {
         matches!(
             self.selection,
@@ -139,14 +132,12 @@ impl Library {
             Nav::Stats => self.selection == Some(Selection::Stats),
             Nav::Emulators => self.selection == Some(Selection::Emulators),
             Nav::Bench => self.selection == Some(Selection::Bench),
-            Nav::Backups => self.in_backups(),
+            Nav::Backups => self.selection == Some(Selection::Backups),
             Nav::Protons => self.selection == Some(Selection::Protons),
             Nav::Overlay => self.selection == Some(Selection::Global) && self.global_hud_tab,
             Nav::Settings => {
                 self.selection == Some(Selection::SettingsHome)
-                    || (self.selection == Some(Selection::Global)
-                        && !self.global_hud_tab
-                        && !self.in_backups())
+                    || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
             }
             _ => false,
         }
@@ -169,10 +160,7 @@ impl Library {
             Nav::Bench => Selection::Bench,
             Nav::Downloads => Selection::Downloads,
             Nav::System => Selection::System,
-            Nav::Backups => {
-                self.open_settings(super::global_page::SettingsTab::Backups, cx);
-                return;
-            }
+            Nav::Backups => Selection::Backups,
             Nav::Settings => Selection::SettingsHome,
             Nav::Overlay => Selection::Global,
         };
@@ -742,6 +730,27 @@ impl Library {
                 .child(search)
                 .children(action);
         }
+        // A page with a list of its own: a search in it, and the quick actions beside.
+        if let Some(page_search) = self.page_search_box(cx) {
+            let quick = style::icon_button("quick-actions", "command", false)
+                .h(px(42.))
+                .w(px(42.))
+                .on_click(cx.listener(|this, _, w, cx| this.open_palette(w, cx)));
+            return bar
+                .child(page_search)
+                .child(div().flex_1())
+                .children(status)
+                .child(quick)
+                .child(
+                    style::button("add-game", SharedString::default(), true)
+                        .h(px(42.))
+                        .px(px(16.))
+                        .gap(px(9.))
+                        .child(style::icon("plus", 17., pal::on_accent()))
+                        .child(self.tr("Add game", "Oyun ekle"))
+                        .on_click(cx.listener(|this, _, _, cx| this.go(Nav::Add, cx))),
+                );
+        }
         // Away from the library: the quick actions (Ctrl+K) and Add game.
         if !matches!(self.selection, None | Some(Selection::Grid)) {
             let quick = div()
@@ -812,6 +821,61 @@ impl Library {
         Self::field_box(input.into_any_element(), 416.)
     }
 
+    /// The page's own search: which one (its key) and what it says, when the page has a list.
+    fn page_search_kind(&self) -> Option<(&'static str, &'static str)> {
+        match self.selection {
+            Some(Selection::Emulators) => Some((
+                "emulators",
+                self.tr("Search emulators or consoles", "Emülatör veya konsol ara"),
+            )),
+            Some(Selection::Protons) => {
+                Some(("protons", self.tr("Search Proton builds", "Proton sürümlerinde ara")))
+            }
+            Some(Selection::Downloads)
+                if self.downloads.tab == super::downloads_page::DlTab::Tools =>
+            {
+                Some(("tools", self.tr("Search tools", "Araçlarda ara")))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `text` holds every word typed into the `page` search (none typed: yes).
+    pub(super) fn page_matches(&self, page: &str, text: &str) -> bool {
+        let Some(q) = self.page_query.get(page) else {
+            return true;
+        };
+        let text = super::palette::fold(text);
+        super::palette::fold(q)
+            .split_whitespace()
+            .all(|w| text.contains(w))
+    }
+
+    fn page_search_input(&mut self, cx: &mut Context<Self>) -> Option<gpui::Entity<super::text_input::TextInput>> {
+        let (page, placeholder) = self.page_search_kind()?;
+        let input = self.field(
+            format!("page-search-{page}"),
+            move |this| this.page_query.get(page).cloned().unwrap_or_default(),
+            placeholder,
+            cx,
+            move |this, text| {
+                this.page_query.insert(page, text.to_string());
+                // Typed on the emulators' overview: show the list of emulators.
+                if page == "emulators" && !text.trim().is_empty() {
+                    this.emu.open = true;
+                    this.emu.page = 0;
+                }
+            },
+        );
+        input.update(cx, |i, _| i.bare = true);
+        Some(input)
+    }
+
+    fn page_search_box(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let input = self.page_search_input(cx)?;
+        Some(Self::field_box(input.into_any_element(), 360.))
+    }
+
     /// On a game's page: search in that game's settings.
     fn settings_search_box(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let placeholder = self.tr("Search this game's settings", "Bu oyunun ayarlarında ara");
@@ -871,6 +935,8 @@ impl Library {
                     this.feature_query = text.to_string();
                 },
             )
+        } else if let Some(input) = self.page_search_input(cx) {
+            input
         } else {
             if !matches!(self.selection, None | Some(Selection::Grid)) {
                 self.go(Nav::Library, cx);
