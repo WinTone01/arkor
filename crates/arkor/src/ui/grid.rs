@@ -502,7 +502,7 @@ impl Library {
         let hidden = self.library.get(&game.id.id).is_some_and(|g| g.hidden);
         let picked = self.is_picked(ix);
         let hours = if played > 0 {
-            arkor_core::stats::format_duration(played)
+            self.duration(played)
         } else {
             self.tr("Not played yet", "Henüz oynanmadı").to_string()
         };

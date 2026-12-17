@@ -59,15 +59,27 @@ impl Library {
             ),
             SettingsTab::Integrations => (
                 self.tr("Connections", "Bağlantılar"),
-                self.tr("SteamGridDB and other services", "SteamGridDB ve diğer hizmetler"),
+                self.tr("Covers, accounts and Discord", "Kapaklar, hesaplar ve Discord"),
             ),
             SettingsTab::Backups => (
-                self.tr("Backups", "Yedekler"),
-                self.tr("Game saves and settings", "Oyun kayıtları ve ayarlar"),
+                self.tr("Backups", "Yedekleme"),
+                self.tr("Keep your settings safe", "Ayarlarını koru"),
             ),
             SettingsTab::Shortcuts => (
-                self.tr("Shortcuts", "Kısayollar"),
-                self.tr("Quick keys on the keyboard", "Klavye ile hızlı erişim"),
+                self.tr("Keyboard shortcuts", "Klavye kısayolları"),
+                self.tr("Quick keys on the keyboard", "Klavyeyle hızlı erişim"),
+            ),
+            SettingsTab::Privacy => (
+                self.tr("Privacy and sync", "Gizlilik ve eşitleme"),
+                self.tr("Hidden games and devices", "Gizli oyunlar ve cihazlar"),
+            ),
+            SettingsTab::Clips => (
+                self.tr("Game clips", "Oyun klipleri"),
+                self.tr("Sound and recording length", "Ses ve kayıt süresi"),
+            ),
+            SettingsTab::Updates => (
+                self.tr("Arkor updates", "Arkor güncellemeleri"),
+                self.tr("Version and how often to check", "Sürüm ve denetleme sıklığı"),
             ),
         }
     }
@@ -259,8 +271,11 @@ impl Library {
             "monitor",
             "gamepad-2",
             "link",
-            "folder-open",
+            "hard-drive",
             "list",
+            "folder-open",
+            "circle-play",
+            "refresh-cw",
         ];
         let mut cards = Vec::new();
         for (ix, tab) in SettingsTab::ALL.into_iter().enumerate() {
@@ -291,7 +306,17 @@ impl Library {
         );
         let update = self.app_update.available.is_some();
         div()
-            .child(Self::header(self.nav_title(Nav::Settings), ""))
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(style::page_head(
+                self.nav_title(Nav::Settings),
+                self.tr(
+                    "Set Arkor up the way you use it.",
+                    "Arkor'u kendi kullanımına göre düzenle.",
+                ),
+                None,
+            ))
             .child(self.hub_grid(cards))
             .when(update, |d| {
                 d.child(
@@ -299,8 +324,8 @@ impl Library {
                         .text_sm()
                         .text_color(pal::muted())
                         .child(self.tr(
-                            "A newer Arkor is ready: General shows it.",
-                            "Arkor'un yeni sürümü hazır: Genel'de görünür.",
+                            "A newer Arkor is ready: Arkor updates shows it.",
+                            "Arkor'un yeni sürümü hazır: Arkor güncellemeleri'nde görünür.",
                         )),
                 )
             })

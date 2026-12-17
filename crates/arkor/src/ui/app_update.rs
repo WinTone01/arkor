@@ -186,8 +186,95 @@ impl Library {
                     r.version
                 )))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_settings(super::global_page::SettingsTab::General, cx);
+                    this.open_settings(super::global_page::SettingsTab::Updates, cx);
                 })),
         )
+    }
+
+    /// Settings → Arkor updates: how often to look, the tools, and Arkor's own version.
+    pub(super) fn render_updates_settings(&mut self, cx: &mut Context<Self>) -> Div {
+        use arkor_core::profile::UpdateInterval;
+        let auto = self.global.update_interval() != UpdateInterval::Never;
+        let rows = vec![
+            style::row(
+                self.tr("Look for updates", "Güncellemeleri denetle"),
+                self.tr(
+                    "Arkor looks for new versions of itself and its tools.",
+                    "Arkor kendisinin ve araçlarının yeni sürümlerini arar.",
+                ),
+                Some(
+                    widgets::switch(auto)
+                        .id("updates-auto")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.global.no_auto_updates = false;
+                            this.global.update_interval = if auto {
+                                UpdateInterval::Never
+                            } else {
+                                UpdateInterval::Daily
+                            };
+                            let saved = this.global.save();
+                            this.report(saved);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("How often", "Denetleme sıklığı"),
+                self.tr(
+                    "Daily and weekly checks run when Arkor starts.",
+                    "Günlük ve haftalık denetim Arkor açılırken yapılır.",
+                ),
+                Some(self.update_interval_chips(cx).into_any_element()),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Update game tools", "Oyun araçlarını güncelle"),
+                self.tr(
+                    "Compatibility parts and add-ons.",
+                    "Uyumluluk bileşenleri ve eklentiler.",
+                ),
+                Some(
+                    style::go_button("updates-tools", self.tr("Review", "İncele"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("downloads#updates"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Installed parts", "Kurulu bileşenler"),
+                self.tr(
+                    "The programs on this computer.",
+                    "Bu bilgisayardaki programları incele.",
+                ),
+                Some(
+                    style::go_button("updates-system", self.tr("System", "Sistem"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("system"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(style::rows_card(None, rows))
+            .child(self.render_app_update(cx))
+            .child(style::note(
+                self.tr("Updates", "Güncellemeler"),
+                self.tr(
+                    "Once a download starts, its progress shows on the Downloads page. Whatever a game needs but is missing is always downloaded.",
+                    "Bir indirme başladığında ilerlemeyi İndirmeler sayfasında görebilirsin. Bir oyunun ihtiyaç duyup eksik olan şeyi her zaman indirilir.",
+                ),
+            ))
     }
 }

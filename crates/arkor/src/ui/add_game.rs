@@ -42,6 +42,8 @@ pub(super) struct AddState {
     candidates: Vec<Candidate>,
     scanning: bool,
     error: Option<String>,
+    /// Found games the user switched off (by their place in `detected`).
+    skip: std::collections::HashSet<usize>,
 }
 
 impl Library {
@@ -235,8 +237,8 @@ impl Library {
             "add-name",
             |_| String::new(),
             self.tr(
-                "Name (optional: taken from the file)",
-                "Ad (isteğe bağlı: dosyadan alınır)",
+                "Game name (taken from the file when empty)",
+                "Oyun adı (boşsa dosyadan alınır)",
             ),
             cx,
             |_, _| {},
@@ -280,228 +282,307 @@ impl Library {
                 )
                 .into(),
         };
-        let mut manual = widgets::section(self.tr("Add by hand", "Elle ekle"))
-            .child(widgets::setting_row(
-                self.tr("1. Type", "1. Tür"),
+        let pick_exe = cx.listener(|this, _, _, cx| {
+            let title = this.tr(
+                "Choose the game's executable",
+                "Oyunun çalıştırılabilir dosyasını seç",
+            );
+            this.prompt_path(false, title, cx, |this, path, _| {
+                // A program inside a prefix (e.g. another launcher's) runs there.
+                if this.add.prefix.is_none() {
+                    this.add.prefix = arkor_core::library::prefix_containing(&path);
+                }
+                this.add.exe = Some(path)
+            });
+        });
+        let _ = exe_text;
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            style::row(
+                self.tr("Kind", "Tür"),
                 self.tr(
-                    "Windows games run through Proton.",
-                    "Windows oyunları Proton ile çalışır.",
+                    "Windows games run through Proton; Arkor picks the best version.",
+                    "Windows oyunları Proton ile çalışır; Arkor en uygun sürümü seçer.",
                 ),
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(kind_chip(
-                        0,
-                        false,
-                        self.tr("Windows game", "Windows oyunu"),
-                        cx,
-                    ))
-                    .child(kind_chip(1, true, self.tr("Linux game", "Linux oyunu"), cx)),
-            ))
-            .child(widgets::divider())
-            .child(widgets::setting_row(
-                self.tr("2. Executable", "2. Çalıştırılabilir dosya"),
-                exe_text,
-                style::button("add-exe", self.tr("Choose…", "Seç…"), state.exe.is_none())
-                    .child(style::icon(
-                        "folder-open",
-                        13.,
-                        if state.exe.is_none() {
-                            pal::on_accent()
-                        } else {
-                            pal::muted()
-                        },
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let title = this.tr(
-                            "Choose the game's executable",
-                            "Oyunun çalıştırılabilir dosyasını seç",
-                        );
-                        this.prompt_path(false, title, cx, |this, path, _| {
-                            // A program inside a prefix (e.g. another launcher's) runs there.
-                            if this.add.prefix.is_none() {
-                                this.add.prefix = arkor_core::library::prefix_containing(&path);
-                            }
-                            this.add.exe = Some(path)
-                        });
-                    })),
-            ));
+                Some(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(kind_chip(0, false, self.tr("Windows game", "Windows oyunu"), cx))
+                        .child(kind_chip(1, true, self.tr("Linux game", "Linux oyunu"), cx))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
         if !state.kind_linux {
-            manual = manual.child(widgets::divider()).child(widgets::setting_row(
-                self.tr("Wine prefix", "Wine prefix"),
-                prefix_text,
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        style::button(
-                            "add-prefix",
-                            self.tr("Use existing…", "Mevcut olanı kullan…"),
-                            false,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let title = this.tr("Choose a Wine prefix", "Bir Wine prefix seç");
-                            this.prompt_path(true, title, cx, |this, path, _| {
-                                this.add.prefix = Some(prefix::resolve(&path).unwrap_or(path))
-                            });
-                        })),
-                    )
-                    .when(state.prefix.is_some(), |d| {
-                        d.child(
-                            style::button(
-                                "add-prefix-default",
-                                self.tr("Default", "Varsayılan"),
-                                false,
+            rows.push(
+                style::row(
+                    self.tr("Wine prefix", "Wine prefix"),
+                    prefix_text,
+                    Some(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                style::go_button(
+                                    "add-prefix",
+                                    self.tr("Use existing", "Mevcut olanı kullan"),
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let title =
+                                        this.tr("Choose a Wine prefix", "Bir Wine prefix seç");
+                                    this.prompt_path(true, title, cx, |this, path, _| {
+                                        this.add.prefix =
+                                            Some(prefix::resolve(&path).unwrap_or(path))
+                                    });
+                                })),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add.prefix = None;
-                                cx.notify();
-                            })),
-                        )
-                    }),
-            ));
-        }
-        manual = manual
-            .child(widgets::divider())
-            .child(widgets::setting_row(
-                self.tr("Name", "Ad"),
-                self.tr(
-                    "Taken from the file when empty.",
-                    "Boş bırakılırsa dosyadan alınır.",
-                ),
-                div().w(px(300.)).child(name),
-            ))
-            .child(widgets::divider())
-            .child(widgets::setting_row(
-                self.tr("Arguments", "Argümanlar"),
-                self.tr(
-                    "Passed to the game, optional.",
-                    "Oyuna verilir, isteğe bağlı.",
-                ),
-                div().w(px(300.)).child(args),
-            ))
-            .child(div().flex().pt_1().child(if state.exe.is_some() {
-                widgets::primary_button(
-                    "add-confirm",
-                    self.tr("Add to library", "Kütüphaneye ekle"),
+                            .when(state.prefix.is_some(), |d| {
+                                d.child(
+                                    style::button(
+                                        "add-prefix-default",
+                                        self.tr("Default", "Varsayılan"),
+                                        false,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.add.prefix = None;
+                                        cx.notify();
+                                    })),
+                                )
+                            })
+                            .into_any_element(),
+                    ),
                 )
-                .child(style::icon("plus", 14., pal::on_accent()))
+                .into_any_element(),
+            );
+        }
+        let line = pal::glass_spec().border;
+        let manual = style::form_card()
+            .child(style::form_field(
+                self.tr("Program file", "Uygulama dosyası"),
+                style::picker_field(
+                    "add-exe",
+                    state.exe.as_ref().map(|p| p.display().to_string().into()),
+                    self.tr(
+                        "The file that opens the game or program",
+                        "Oyunu veya uygulamayı açan dosya",
+                    ),
+                    "folder-open",
+                )
+                .on_click(pick_exe),
+            ))
+            .child(style::form_field(
+                self.tr("Name shown in the library", "Kütüphanede görünecek ad"),
+                name,
+            ))
+            .child(style::form_field(
+                self.tr("Arguments (optional)", "Argümanlar (isteğe bağlı)"),
+                args,
+            ))
+            .child(div().flex().flex_col().children(rows.into_iter().map(|r| {
+                div().border_t_1().border_color(line).child(r)
+            })))
+            .child(div().flex().child(if state.exe.is_some() {
+                style::icon_label_button(
+                    "add-confirm",
+                    "plus",
+                    self.tr("Add to library", "Kütüphaneye ekle"),
+                    true,
+                )
                 .on_click(cx.listener(|this, _, _, cx| this.add_manual(cx)))
             } else {
-                widgets::primary_button(
+                style::icon_label_button(
                     "add-confirm",
-                    self.tr("Choose the executable first", "Önce dosyayı seç"),
+                    "plus",
+                    self.tr("Choose the file first", "Önce dosyayı seç"),
+                    true,
                 )
                 .opacity(0.45)
                 .cursor_default()
             }));
 
         // 2. Found in other launchers
-        let mut found =
-            widgets::section(self.tr("Found on this computer", "Bu bilgisayarda bulunanlar"));
-        if state.detecting {
-            found = found.child(self.loading(self.tr("Looking…", "Aranıyor…")));
-        }
-        let mut any = false;
+        let mut found_rows: Vec<gpui::AnyElement> = Vec::new();
         let mut found_count = 0usize;
+        let mut chosen = 0usize;
         for (ix, d) in state.detected.iter().flatten().enumerate() {
             let origin = d.game.id.to_string();
             if self.library.has_origin(&origin) {
                 continue;
             }
-            any = true;
             found_count += 1;
             let source = match d.game.id.store {
                 arkor_core::Store::Client => self.store_name(&d.game.id),
                 _ => format!("{} · {}", d.game.id.store.as_str(), d.game.id.id),
             };
-            let row = div()
+            let art = (d.game.id.store == arkor_core::Store::Steam)
+                .then(|| arkor_launch::covers::steam_hero(&d.game.id.id))
+                .flatten();
+            let thumb = div()
+                .w(px(116.))
+                .h(px(54.))
+                .flex_none()
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(pal::raised())
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(super::style::pal::raised().opacity(0.45))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(div().truncate().child(d.game.name.clone()))
-                        .child(widgets::label(source)),
-                );
-            found = found.child(match &d.new {
-                Ok(new) => {
-                    let new = new.clone();
-                    row.child(
-                        style::button(("found-add", ix), self.tr("Add", "Ekle"), false)
-                            .child(style::icon("plus", 13., pal::muted()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.add_to_library(new.clone(), cx);
-                            })),
-                    )
+                .justify_center()
+                .child(match art {
+                    Some(path) => gpui::img(path)
+                        .size_full()
+                        .object_fit(gpui::ObjectFit::Cover)
+                        .into_any_element(),
+                    None => div()
+                        .text_lg()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(pal::muted())
+                        .child(d.game.name.chars().next().unwrap_or('?').to_string())
+                        .into_any_element(),
+                });
+            let right = match &d.new {
+                Ok(_) => {
+                    let on = !state.skip.contains(&ix);
+                    if on {
+                        chosen += 1;
+                    }
+                    widgets::switch(on)
+                        .id(("found-pick", ix))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.add.skip.remove(&ix) {
+                                this.add.skip.insert(ix);
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element()
                 }
-                Err(why) => row.child(
-                    div()
-                        .max_w(gpui::px(300.))
-                        .truncate()
-                        .child(widgets::label(why.clone())),
-                ),
-            });
+                Err(why) => div()
+                    .max_w(px(300.))
+                    .truncate()
+                    .text_sm()
+                    .text_color(pal::muted())
+                    .child(why.clone())
+                    .into_any_element(),
+            };
+            found_rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(18.))
+                    .py(px(12.))
+                    .child(thumb)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal::text())
+                                    .child(d.game.name.clone()),
+                            )
+                            .child(div().truncate().text_sm().text_color(pal::muted()).child(source)),
+                    )
+                    .child(right)
+                    .into_any_element(),
+            );
         }
-        if state.detected.is_some() && !any {
-            found = found.child(widgets::label(
-                self.tr("Nothing new found.", "Yeni bir şey bulunamadı."),
+        let mut found = div().flex().flex_col().gap_4();
+        if state.detecting {
+            found = found.child(self.loading(self.tr("Looking…", "Aranıyor…")));
+        }
+        if !found_rows.is_empty() {
+            found = found.child(style::rows_card(None, found_rows));
+        } else if state.detected.is_some() {
+            found = found.child(style::note(
+                self.tr("Nothing new found", "Yeni bir oyun bulunamadı"),
+                self.tr(
+                    "Games already in your library are not shown again. You can add one from a file.",
+                    "Kütüphanende olan oyunlar yeniden gösterilmez. Bir oyunu dosyadan ekleyebilirsin.",
+                ),
             ));
         }
         for e in &state.detect_errors {
             found = found.child(widgets::label(format!("⚠ {e}")));
         }
         found = found.child(
-            div().flex().child(
-                widgets::chip(
-                    "detect-again",
-                    self.tr("Search again", "Yeniden ara"),
-                    false,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.detect_games(cx))),
-            ),
+            div()
+                .flex()
+                .gap_2()
+                .when(chosen > 0, |d| {
+                    d.child(
+                        style::icon_label_button(
+                            "found-add-all",
+                            "check",
+                            self.tr("Add the chosen ones", "Seçilenleri ekle"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let picked: Vec<NewGame> = this
+                                .add
+                                .detected
+                                .iter()
+                                .flatten()
+                                .enumerate()
+                                .filter(|(ix, d)| {
+                                    !this.add.skip.contains(ix)
+                                        && !this.library.has_origin(&d.game.id.to_string())
+                                })
+                                .filter_map(|(_, d)| d.new.as_ref().ok().cloned())
+                                .collect();
+                            for new in picked {
+                                this.add_to_library(new, cx);
+                            }
+                            this.add.skip.clear();
+                            cx.notify();
+                        })),
+                    )
+                })
+                .child(
+                    style::icon_label_button(
+                        "detect-again",
+                        "refresh-cw",
+                        self.tr("Search again", "Yeniden ara"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.detect_games(cx))),
+                ),
         );
 
         // 3. From a prefix
-        let mut import =
-            widgets::section(self.tr("Import from a Wine prefix", "Wine prefix'ten içe aktar"))
-                .child(widgets::label(self.t().import_intro))
-                .child(div().flex().child(
-                    widgets::chip("import-choose", self.t().choose_prefix, false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            let title = this.t().choose_prefix;
-                            this.prompt_path(
-                                true,
-                                title,
-                                cx,
-                                |this, path, cx| match prefix::resolve(&path) {
-                                    Some(root) => this.scan_prefix(root, cx),
-                                    None => {
-                                        this.add.error = Some(format!(
-                                            "{}: {}",
-                                            this.t().not_a_prefix,
-                                            path.display()
-                                        ))
-                                    }
-                                },
-                            );
-                        }),
+        let mut import = style::form_card()
+            .child(style::form_field(
+                self.tr("Install folder", "Kurulum klasörü"),
+                style::picker_field(
+                    "import-choose",
+                    state.import_prefix.as_ref().map(|p| p.display().to_string().into()),
+                    self.tr(
+                        "The folder your Windows games are in (a Wine prefix)",
+                        "Windows oyunlarının bulunduğu klasör (Wine prefix)",
                     ),
-                ));
+                    "folder-open",
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let title = this.t().choose_prefix;
+                    this.prompt_path(true, title, cx, |this, path, cx| match prefix::resolve(&path) {
+                        Some(root) => this.scan_prefix(root, cx),
+                        None => {
+                            this.add.error = Some(format!(
+                                "{}: {}",
+                                this.t().not_a_prefix,
+                                path.display()
+                            ))
+                        }
+                    });
+                })),
+            ))
+            .child(div().text_sm().text_color(pal::muted()).child(self.t().import_intro));
         if let Some(root) = state.import_prefix.clone() {
-            import = import.child(widgets::label(format!(
-                "{}: {}",
-                self.t().prefix_label,
-                root.display()
-            )));
             if state.scanning {
                 import = import.child(widgets::label(self.t().scanning));
             } else if state.candidates.is_empty() {
@@ -553,20 +634,29 @@ impl Library {
         }
 
         // 4. Launchers
-        let mut launchers_row = div().flex().flex_wrap().gap_2();
-        for (ix, l) in LAUNCHERS.iter().enumerate() {
-            let id = l.id;
-            launchers_row =
-                launchers_row
-                    .child(widgets::chip(("launcher", ix), l.name, false).on_click(
-                        cx.listener(move |this, _, _, cx| this.install_launcher(id, cx)),
-                    ));
-        }
-        let launchers_card =
-            widgets::section(self.tr("Install a launcher", "Başlatıcı kur")).child(launchers_row);
+        let launcher_rows = LAUNCHERS
+            .iter()
+            .enumerate()
+            .map(|(ix, l)| {
+                let id = l.id;
+                style::row(
+                    l.name,
+                    self.tr(
+                        "Arkor installs it in its own prefix and adds it to the library.",
+                        "Arkor onu kendi prefix'ine kurar ve kütüphaneye ekler.",
+                    ),
+                    Some(
+                        style::go_button(("launcher", ix), self.tr("Install", "Kur"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.install_launcher(id, cx)))
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element()
+            })
+            .collect();
+        let launchers_card = style::rows_card(None, launcher_rows);
 
         let tab = self.add.tab;
-        let _ = found_count;
         let mut content = div().flex().flex_col().gap_4();
         if let Some(e) = &self.add.error {
             content = content.child(div().text_sm().text_color(pal::warning()).child(e.clone()));
@@ -578,21 +668,44 @@ impl Library {
             AddTab::Roms => self.render_add_roms(cx),
             AddTab::Launcher => launchers_card,
         });
-        let (title, note) = self.add_way_text(tab);
+        let (mut title, mut note) = self.add_way_text(tab);
+        match tab {
+            AddTab::Found => {
+                title = self.tr("Games found", "Bulunan oyunlar");
+                if found_count > 0 {
+                    note = Box::leak(
+                        self.tr("{n} games found. Pick the ones to add.", "{n} oyun bulundu. Eklemek istediklerini seç.")
+                            .replace("{n}", &found_count.to_string())
+                            .into_boxed_str(),
+                    );
+                }
+            }
+            AddTab::Manual => {
+                title = self.tr("Add by hand", "Elle ekle");
+                note = self.tr(
+                    "The file you choose tells Arkor how to start the game.",
+                    "Dosya seçtiğinde Arkor oyunu nasıl başlatacağını belirler.",
+                );
+            }
+            AddTab::Prefix => title = self.tr("Windows folder", "Windows klasörü"),
+            _ => {}
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(24.))
             .child(
-                style::back_link("add-back", self.tr("Add game", "Oyun ekle")).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.add.open = false;
-                        this.add.error = None;
-                        cx.notify();
-                    }),
+                div().flex().child(
+                    style::back_link("add-back", self.tr("Add game", "Oyun ekle")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.add.open = false;
+                            this.add.error = None;
+                            cx.notify();
+                        }),
+                    ),
                 ),
             )
-            .child(Self::header(title, note))
+            .child(style::page_head(title, note, None))
             .child(content)
     }
 
@@ -646,7 +759,7 @@ impl Library {
 
     /// The Add game page's first view: the ways to add a game, as cards.
     fn render_add_hub(&mut self, cx: &mut Context<Self>) -> Div {
-        use super::style::{self, pal};
+        use super::style;
         let found = self
             .add
             .detected
@@ -662,88 +775,48 @@ impl Library {
                 .into()
         } else {
             self.tr(
-                "Arkor looks for Steam, Heroic, Lutris and other games on this computer.",
-                "Arkor bu bilgisayardaki Steam, Heroic, Lutris ve diğer oyunları arar.",
+                "Find the installed games by themselves: Steam, Heroic, Lutris and more.",
+                "Kurulu oyunları otomatik bul: Steam, Heroic, Lutris ve diğerleri.",
             )
             .into()
         };
-        let big_row = |id: &'static str,
-                       icon: &'static str,
-                       title: &'static str,
-                       note: SharedString,
-                       button: &'static str,
-                       primary: bool| {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .p(px(22.))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .size(px(46.))
-                        .flex_none()
-                        .rounded(px(12.))
-                        .bg(pal::accent_soft())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(style::icon(icon, 21., pal::accent_light())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(17.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal::text())
-                                .child(title),
-                        )
-                        .child(div().text_sm().text_color(pal::muted()).child(note)),
-                )
-                .child(style::button("go", button, primary).px(px(18.)))
-        };
-        let top = style::card()
-            .flex()
-            .flex_col()
-            .child(
-                big_row(
-                    "add-find",
-                    "radar",
+        let top = style::rows_card(
+            None,
+            vec![
+                style::row(
                     find_title,
                     find_note,
-                    self.tr("Find games", "Oyunları bul"),
-                    true,
+                    Some(
+                        style::go_button("add-find", self.tr("Find games", "Oyunları bul"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_add_way(AddTab::Found, cx)
+                            }))
+                            .into_any_element(),
+                    ),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.open_add_way(AddTab::Found, cx))),
-            )
-            .child(div().h(px(1.)).bg(pal::border()))
-            .child(
-                big_row(
-                    "add-stores",
-                    "store",
+                .into_any_element(),
+                style::row(
                     self.tr("Add from a store account", "Mağaza hesabından ekle"),
                     self.tr(
-                        "Sign in to Steam, Epic, GOG or Amazon and your games come in by themselves.",
-                        "Steam, Epic, GOG ya da Amazon'a giriş yap; oyunların kendiliğinden gelsin.",
-                    )
-                    .into(),
-                    self.tr("Store accounts", "Mağaza hesapları"),
-                    false,
+                        "Sign in and the games you bought come in.",
+                        "Hesabına bağlanıp satın aldığın oyunları getir.",
+                    ),
+                    Some(
+                        style::go_button("add-stores", self.tr("Stores", "Mağazalar"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.go(super::shell::Nav::Shops, cx)
+                            }))
+                            .into_any_element(),
+                    ),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Shops, cx))),
-            );
+                .into_any_element(),
+            ],
+        );
         let ways = [
-            (AddTab::Manual, "file-plus"),
-            (AddTab::Prefix, "wine"),
-            (AddTab::Roms, "joystick"),
-            (AddTab::Launcher, "download"),
+            (AddTab::Manual, "folder-open"),
+            (AddTab::Prefix, "hard-drive"),
+            (AddTab::Roms, "gamepad-2"),
+            (AddTab::Launcher, "plus"),
         ];
         let mut cards = Vec::new();
         for (ix, (tab, icon)) in ways.into_iter().enumerate() {
@@ -758,21 +831,15 @@ impl Library {
             .flex()
             .flex_col()
             .gap(px(24.))
-            .child(Self::header(
+            .child(style::page_head(
                 self.tr("Add game", "Oyun ekle"),
                 self.tr(
-                    "Arkor only lists the games you add. Choose how to add one.",
-                    "Arkor sadece senin eklediğin oyunları listeler. Nasıl ekleyeceğini seç.",
+                    "Choose where the game is. The first time, start with the automatic search.",
+                    "Oyunun nerede olduğunu seç. İlk kez kullanıyorsan otomatik aramayla başlayabilirsin.",
                 ),
+                None,
             ))
             .child(top)
-            .child(
-                div()
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(pal::text())
-                    .child(self.tr("Other ways", "Diğer yollar")),
-            )
             .child(self.hub_grid_max(cards, 2))
     }
 }

@@ -32,9 +32,23 @@ pub mod theme {
 
 use theme::*;
 
+thread_local! {
+    static UNTITLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The next `section` leaves out its title (a setting's own page already shows it as
+/// the page's title). `false` takes it back if no section was drawn.
+pub fn untitled_next(on: bool) {
+    UNTITLED.with(|u| u.set(on));
+}
+
 /// A titled card grouping related settings.
 pub fn section(title: impl Into<SharedString>) -> Div {
-    super::style::card().flex().flex_col().gap_3().p(px(22.)).child(
+    let card = super::style::card().flex().flex_col().gap_3().p(px(22.));
+    if UNTITLED.with(|u| u.replace(false)) {
+        return card;
+    }
+    card.child(
         div()
             .text_lg()
             .font_weight(gpui::FontWeight::SEMIBOLD)

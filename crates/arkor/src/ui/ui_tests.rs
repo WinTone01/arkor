@@ -506,11 +506,37 @@ fn game_page_search_and_tabs_render() {
             cx.run_until_parked();
         }
     }
+    // Every setting's own page draws.
+    for f in super::features::FEATURES {
+        view.update(cx, |l, cx| {
+            l.game_tab = f.tab;
+            l.game_ui.group = (!f.group.is_empty()).then_some(f.group);
+            l.game_ui.feature = Some(f.id);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    view.update(cx, |l, cx| {
+        l.game_ui.feature = None;
+        l.game_ui.group = None;
+        l.game_ui.show_all = true;
+        l.game_tab = GameTab::Smooth;
+        cx.notify();
+    });
+    cx.run_until_parked();
     // Ctrl+F on a game page goes to its settings search.
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("dlss");
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |l, _| l.feature_query.clone()), "dlss");
+    // The mods page with a linked game draws, its list and its "Find mods" page.
+    for finding in [false, true] {
+        view.update(cx, |l, cx| {
+            l.game_tab = GameTab::Mods;
+            l.mods_sample(finding);
+            let _ = l.render_mods_page(cx);
+        });
+    }
     // Settings → Game defaults renders too.
     view.update(cx, |l, cx| {
         l.open(Some("settings#defaults"));
@@ -2337,7 +2363,7 @@ fn command_palette_goes_to_pages_and_games() {
         view.read_with(cx, |l, _| l.palette.is_some()),
         "Ctrl+K opens it"
     );
-    cx.simulate_input("play time");
+    cx.simulate_input("play history");
     cx.simulate_keystrokes("enter");
     assert!(view.read_with(cx, |l, _| l.palette.is_none()
         && l.selection == Some(Selection::Stats)));

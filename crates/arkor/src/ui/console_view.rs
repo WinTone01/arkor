@@ -3936,7 +3936,7 @@ impl Library {
                         .child(format!(
                             "{} · {}",
                             self.tr("Playing", "Oynanıyor"),
-                            arkor_core::stats::format_duration(mins * 60)
+                            self.duration(mins * 60)
                         )),
                 )
                 .child(row.mt(px(30. * u))),
@@ -4736,7 +4736,7 @@ impl Library {
             Act::Power(Power::Off) => "power",
             Act::Quit => "log-out",
             _ if danger => "trash",
-            _ => "circle-help",
+            _ => "circle-question-mark",
         };
         let note = match yes {
             Act::Power(Power::Off | Power::Restart) => Some(self.tr(

@@ -562,7 +562,7 @@ impl Library {
                             .text_sm()
                             .text_color(pal::muted())
                             .child(if played > 0 {
-                                arkor_core::stats::format_duration(played)
+                                self.duration(played)
                             } else {
                                 "—".to_string()
                             }),

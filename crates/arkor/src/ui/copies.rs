@@ -3,7 +3,6 @@
 //! played, made the shown one or separated again from the game page. The library page
 //! offers to link entries that look like the same game.
 
-use gpui::prelude::FluentBuilder;
 use gpui::{Context, Div, div, prelude::*};
 
 use super::style::{self, pal};
@@ -155,11 +154,10 @@ impl Library {
     pub(super) fn render_copies(&mut self, cx: &mut Context<Self>) -> Option<Div> {
         let entry = self.entry()?.clone();
         let id = entry.id.clone();
-        let mut card = widgets::section(self.tr("Copies in other stores", "Diğer mağazalardaki kopyalar"))
-            .child(widgets::label(self.tr(
-                "The same game owned in several stores shows as one card. Play goes to this one; any copy can be played or made the one shown.",
-                "Birkaç mağazada sahip olunan aynı oyun tek kart olarak görünür. Oyna bunu açar; herhangi bir kopya oynanabilir ya da gösterilen yapılabilir.",
-            )));
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        let small = |id: (&'static str, usize), label: &'static str| {
+            style::button(id, label, false)
+        };
         if let Some(main) = entry.copy_of.clone() {
             let main_name = self
                 .library
@@ -167,159 +165,147 @@ impl Library {
                 .map(|g| g.name.clone())
                 .unwrap_or_default();
             let (m1, m2) = (id.clone(), id.clone());
-            return Some(
-                card.child(div().text_sm().child(format!(
-                    "{} {main_name} ({})",
-                    self.tr("This is a copy of", "Bu, şunun kopyası:"),
-                    self.source_label(&main)
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            widgets::chip(
-                                "copy-main",
-                                self.tr("Show this one instead", "Bunun yerine bunu göster"),
-                                false,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let id = m1.clone();
-                                    this.edit_copies(cx, |l| l.make_main(&id))
-                                },
-                            )),
-                        )
-                        .child(
-                            widgets::chip(
-                                "copy-split",
-                                self.tr("Make it a game of its own", "Ayrı bir oyun yap"),
-                                false,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    let id = m2.clone();
-                                    this.edit_copies(cx, |l| {
-                                        l.unlink_copy(&id);
-                                        Ok(())
-                                    })
-                                },
-                            )),
-                        ),
-                ),
-            );
-        }
-        card = card.child(div().text_sm().child(format!(
-            "{} {}",
-            self.tr("Shown and played:", "Gösterilen ve oynanan:"),
-            self.source_label(&id)
-        )));
-        let copies: Vec<(String, String)> = self
-            .library
-            .copies_of(&id)
-            .iter()
-            .map(|g| (g.id.clone(), g.name.clone()))
-            .collect();
-        for (ix, (cid, name)) in copies.into_iter().enumerate() {
-            let (c1, c2, c3) = (cid.clone(), cid.clone(), cid.clone());
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
+            rows.push(
+                style::row(
+                    format!("{} · {}", self.source_label(&main), main_name),
+                    self.tr("This game is a copy of it.", "Bu oyun onun bir kopyası."),
+                    Some(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .child(format!("{name} · {}", self.source_label(&cid))),
-                    )
-                    .child(
-                        widgets::chip(
-                            ("copy-play", ix),
-                            self.tr("Play this copy", "Bu kopyayı oyna"),
-                            false,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let gid =
-                                arkor_core::GameId::new(arkor_core::Store::Local, c1.as_str());
-                            this.select_game(&gid, cx);
-                            this.play(cx);
-                        })),
-                    )
-                    .child(
-                        widgets::chip(
-                            ("copy-use", ix),
-                            self.tr("Show this one", "Bunu göster"),
-                            false,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let id = c2.clone();
-                            this.edit_copies(cx, |l| l.make_main(&id));
-                            let gid =
-                                arkor_core::GameId::new(arkor_core::Store::Local, c2.as_str());
-                            this.select_game(&gid, cx);
-                        })),
-                    )
-                    .child(
-                        widgets::chip(("copy-split", ix), self.tr("Separate", "Ayır"), false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = c3.clone();
-                                this.edit_copies(cx, |l| {
-                                    l.unlink_copy(&id);
-                                    Ok(())
-                                })
-                            })),
+                            .flex()
+                            .gap_2()
+                            .child(
+                                small(("copy-main", 0), self.tr("Show this one instead", "Bunun yerine bunu göster"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let id = m1.clone();
+                                        this.edit_copies(cx, |l| l.make_main(&id))
+                                    })),
+                            )
+                            .child(
+                                small(("copy-split", 0), self.tr("Make it a game of its own", "Ayrı bir oyun yap"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let id = m2.clone();
+                                        this.edit_copies(cx, |l| {
+                                            l.unlink_copy(&id);
+                                            Ok(())
+                                        })
+                                    })),
+                            )
+                            .into_any_element(),
                     ),
+                )
+                .into_any_element(),
             );
-        }
-        // Entries that look like the same game and are not linked yet.
-        let same: Vec<String> = self
-            .library
-            .same_games()
-            .into_iter()
-            .find(|g| g.contains(&id))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|o| *o != id)
-            .collect();
-        for (ix, other) in same.into_iter().enumerate() {
-            let name = self
+        } else {
+            rows.push(
+                style::row(
+                    self.source_label(&id),
+                    self.tr("This copy is shown and played now.", "Şu anda bu kopya gösteriliyor."),
+                    Some(style::tag(self.tr("Default", "Varsayılan"), pal::accent()).into_any_element()),
+                )
+                .into_any_element(),
+            );
+            let copies: Vec<(String, String)> = self
                 .library
-                .get(&other)
-                .map(|g| g.name.clone())
-                .unwrap_or_default();
-            let (main, o) = (id.clone(), other.clone());
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .text_color(pal::muted())
-                            .child(format!(
-                                "{} {name} · {}",
-                                self.tr("Looks like the same game:", "Aynı oyun gibi görünüyor:"),
-                                self.source_label(&other)
-                            )),
+                .copies_of(&id)
+                .iter()
+                .map(|g| (g.id.clone(), g.name.clone()))
+                .collect();
+            for (ix, (cid, name)) in copies.into_iter().enumerate() {
+                let (c1, c2, c3) = (cid.clone(), cid.clone(), cid.clone());
+                rows.push(widgets::divider().into_any_element());
+                rows.push(
+                    style::row(
+                        self.source_label(&cid),
+                        format!("{name} · {}", self.tr("another copy", "başka bir kopya")),
+                        Some(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    small(("copy-split", ix), self.tr("Separate", "Ayır")).on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            let id = c3.clone();
+                                            this.edit_copies(cx, |l| {
+                                                l.unlink_copy(&id);
+                                                Ok(())
+                                            })
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    small(("copy-use", ix), self.tr("Show this one", "Bunu göster"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let id = c2.clone();
+                                            this.edit_copies(cx, |l| l.make_main(&id));
+                                            let gid = arkor_core::GameId::new(
+                                                arkor_core::Store::Local,
+                                                c2.as_str(),
+                                            );
+                                            this.select_game(&gid, cx);
+                                        })),
+                                )
+                                .child(
+                                    style::go_button(("copy-play", ix), self.tr("Play this copy", "Bu kopyayı oyna"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let gid = arkor_core::GameId::new(
+                                                arkor_core::Store::Local,
+                                                c1.as_str(),
+                                            );
+                                            this.select_game(&gid, cx);
+                                            this.play(cx);
+                                        })),
+                                )
+                                .into_any_element(),
+                        ),
                     )
-                    .child(
-                        widgets::chip(
-                            ("copy-link", ix),
-                            self.tr("Join as a copy", "Kopya olarak birleştir"),
-                            true,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let (m, c) = (main.clone(), o.clone());
-                            this.edit_copies(cx, |l| l.link_copy(&m, &c))
-                        })),
-                    ),
-            );
+                    .into_any_element(),
+                );
+            }
+            // Entries that look like the same game and are not linked yet.
+            let same: Vec<String> = self
+                .library
+                .same_games()
+                .into_iter()
+                .find(|g| g.contains(&id))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|o| *o != id)
+                .collect();
+            for (ix, other) in same.into_iter().enumerate() {
+                let name = self
+                    .library
+                    .get(&other)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_default();
+                let (main, o) = (id.clone(), other.clone());
+                rows.push(widgets::divider().into_any_element());
+                rows.push(
+                    style::row(
+                        self.source_label(&other),
+                        format!(
+                            "{} {name}",
+                            self.tr("Looks like the same game:", "Aynı oyun gibi görünüyor:")
+                        ),
+                        Some(
+                            style::go_button(("copy-link", ix), self.tr("Join as a copy", "Kopya olarak birleştir"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let (m, c) = (main.clone(), o.clone());
+                                    this.edit_copies(cx, |l| l.link_copy(&m, &c))
+                                }))
+                                .into_any_element(),
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            }
         }
-        Some(card.when(false, |d| d))
+        Some(
+            widgets::section(self.tr("Copies in other stores", "Diğer mağazalardaki kopyalar"))
+                .children(rows)
+                .child(div().text_xs().text_color(pal::muted()).child(self.tr(
+                    "The same game owned in several stores shows as one card. Play starts the default copy.",
+                    "Birkaç mağazada sahip olunan aynı oyun tek kart olarak görünür. Oyna, varsayılan kopyayı açar.",
+                ))),
+        )
     }
 }

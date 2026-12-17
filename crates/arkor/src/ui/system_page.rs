@@ -105,12 +105,39 @@ impl Library {
         if self.system.info.is_none() && !self.system.loading {
             self.scan_system(cx);
         }
-        let page = div().child(Self::header(
+        let copy = style::icon_label_button(
+            "copy-system",
+            "copy",
+            self.tr("Copy diagnostics", "Teşhis bilgisini kopyala"),
+            false,
+        )
+        .on_click(cx.listener(move |_, _, _, cx| {
+            // The whole report, for an issue: the desktop's tools and what its windows
+            // answered too (it asks pacman, so not here).
+            let bg = cx.background_executor().clone();
+            cx.spawn(async move |this, cx| {
+                let text = bg.spawn(async { tools::diagnostics() }).await;
+                let _ = this.update(cx, |this, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    this.status = Some(
+                        this.tr(
+                            "Copied: paste it into the issue.",
+                            "Kopyalandı: hata bildirimine yapıştırabilirsin.",
+                        )
+                        .into(),
+                    );
+                    cx.notify();
+                });
+            })
+            .detach();
+        }));
+        let page = div().flex().flex_col().gap(px(24.)).child(style::page_head(
             self.tr("My computer", "Bilgisayarım"),
             self.tr(
-                "What Arkor sees on this computer: graphics cards, drivers and the tools games use. Useful when you ask someone for help.",
-                "Arkor'un bu bilgisayarda gördükleri: ekran kartları, sürücüler ve oyunların kullandığı araçlar. Birinden yardım isterken işe yarar.",
+                "A summary of the system to use when you ask for help.",
+                "Destek isterken kullanabileceğin sistem özeti.",
             ),
+            Some(copy.into_any_element()),
         ));
         let Some((info, _)) = self.system.info.clone() else {
             return page.child(self.loading(self.tr("Looking…", "Bakılıyor…")));
@@ -119,150 +146,112 @@ impl Library {
             info.iter()
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| tidy(key, v))
-                .unwrap_or_default()
+                .filter(|v| !v.is_empty() && v != "-")
+                .unwrap_or_else(|| "—".to_string())
         };
-
-        // The headline: the distribution and the graphics card, the two that matter most.
-        let hero = style::card()
-            .p_5()
-            .flex()
-            .items_center()
-            .gap_5()
-            .child(
-                div()
-                    .size(px(64.))
-                    .flex_none()
-                    .rounded(px(18.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(style::accent_gradient())
-                    .child(style::icon("monitor", 30., pal::on_accent())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .truncate()
-                            .child(value("OS")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(pal::muted())
-                            .truncate()
-                            .child(format!(
-                                "{} · {} {}",
-                                value("Session"),
-                                self.tr("kernel", "çekirdek"),
-                                value("Kernel")
-                            )),
-                    ),
-            )
-            .child(
-                style::button(
-                    "copy-system",
-                    self.tr("Copy diagnostics", "Teşhis bilgisini kopyala"),
-                    false,
-                )
-                .child(style::icon("copy", 13., pal::muted()))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    // The whole report, for an issue: the desktop's tools and what its windows
-                    // answered too (it asks pacman, so not here).
-                    let bg = cx.background_executor().clone();
-                    cx.spawn(async move |this, cx| {
-                        let text = bg.spawn(async { tools::diagnostics() }).await;
-                        let _ = this.update(cx, |this, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                            this.status = Some(
-                                this.tr(
-                                    "Copied: paste it into the issue.",
-                                    "Kopyalandı: hata bildirimine yapıştırabilirsin.",
-                                )
-                                .into(),
-                            );
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                })),
-            );
-
-        // One tile per fact, two per row.
-        let tile = |key: &'static str, val: String| {
-            let (icon, caption) = info_look(key, self);
-            style::card()
-                .flex_1()
-                .min_w(px(260.))
-                .p_4()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .size(px(40.))
-                        .flex_none()
-                        .rounded(px(11.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(pal::accent().opacity(0.12))
-                        .child(style::icon(icon, 19., pal::accent_light())),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(div().text_xs().text_color(pal::faint()).child(caption))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .truncate()
-                                .child(if val.is_empty() || val == "-" {
-                                    "—".to_string()
-                                } else {
-                                    val
-                                }),
-                        ),
-                )
-        };
-        let mut grid = div().flex().flex_wrap().gap_3();
-        for key in ["CPU", "RAM", "GPU", "Driver", "Kernel", "sched_ext"] {
-            grid = grid.child(tile(key, value(key)));
-        }
-        let storage = self.render_storage(cx);
-        page.child(div().flex().flex_col().gap_4().child(hero).child(grid).child(storage).child(
+        let tile = |key: &'static str| {
+            let (_, caption) = info_look(key, self);
             div()
-                .id("system-to-tools")
+                .flex_1()
+                .flex_basis(px(0.))
+                .min_w_0()
+                .rounded(px(12.))
+                .bg(pal::raised())
+                .px(px(16.))
+                .py(px(16.))
                 .flex()
-                .items_center()
-                .gap_2()
-                .text_sm()
-                .text_color(pal::muted())
-                .cursor_pointer()
-                .hover(|s| s.text_color(pal::text()))
-                .child(style::icon("toolbox", 14., pal::accent_light()))
-                .child(self.tr(
-                    "Optional tools (MangoHud, Gamescope, winetricks…): Downloads → System tools",
-                    "İsteğe bağlı araçlar (MangoHud, Gamescope, winetricks…): İndirilenler → Sistem araçları",
-                ))
-                .child(style::icon("chevron-right", 14., pal::faint()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.downloads_show_tools();
-                    this.go(super::shell::Nav::Downloads, cx);
-                })),
-        ))
+                .flex_col()
+                .gap(px(6.))
+                .child(div().text_sm().text_color(pal::muted()).child(caption))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal::text())
+                        .truncate()
+                        .child(value(key)),
+                )
+        };
+        let tiles = div()
+            .flex()
+            .gap(px(16.))
+            .child(tile("CPU"))
+            .child(tile("RAM"))
+            .child(tile("GPU"));
+        let free = self.storage_free(cx);
+        let rows = vec![
+            style::row(
+                self.tr("Operating system", "İşletim sistemi"),
+                format!(
+                    "{}  ·  {}  ·  {} {}",
+                    value("OS"),
+                    value("Session"),
+                    self.tr("kernel", "çekirdek"),
+                    value("Kernel")
+                ),
+                Some(style::tag("Linux", pal::accent_light()).into_any_element()),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Graphics driver", "Ekran kartı sürücüsü"),
+                value("Driver"),
+                Some(
+                    style::go_button("sys-driver", self.tr("Check", "Kontrol et"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.downloads_show_tools();
+                            this.go(super::shell::Nav::Downloads, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                info_look("sched_ext", self).1,
+                value("sched_ext"),
+                None,
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Disk space", "Disk alanı"),
+                match &free {
+                    Some(f) => format!("{f} {}", self.tr("free", "boş yer kaldı")),
+                    None => self.tr("Measuring…", "Ölçülüyor…").to_string(),
+                },
+                Some(
+                    style::go_button("sys-storage", self.tr("Storage", "Depolama"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.downloads.tab = super::downloads_page::DlTab::Storage;
+                            this.go(super::shell::Nav::Downloads, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Compatibility", "Uyumluluk"),
+                self.tr("The tools that open Windows games.", "Windows oyunlarını açan araçlar."),
+                Some(
+                    style::go_button("sys-protons", self.tr("See versions", "Sürümleri gör"))
+                        .on_click(cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Protons, cx)))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Optional tools", "İsteğe bağlı araçlar"),
+                "MangoHud, Gamescope, winetricks…",
+                Some(
+                    style::go_button("system-to-tools", self.tr("Tools", "Araçlar"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.downloads_show_tools();
+                            this.go(super::shell::Nav::Downloads, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        page.child(tiles).child(style::rows_card(None, rows))
     }
 
     /// Installs packages as a download job (shown with its progress in Downloads): repository
@@ -441,7 +430,11 @@ impl Library {
                             .child(t.name),
                     )
                     .child(match &t.found {
-                        Some(v) => div().text_sm().text_color(pal::muted()).child(v.clone()),
+                        Some(v) => div().text_sm().text_color(pal::muted()).child(if v == "installed" {
+                            self.tr("installed", "kurulu").to_string()
+                        } else {
+                            v.clone()
+                        }),
                         None if self.system.installing => style::tag(
                             format!("{} · {}", self.tr("missing", "eksik"), t.package),
                             pal::warning(),

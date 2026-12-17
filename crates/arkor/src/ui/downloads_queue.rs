@@ -112,29 +112,6 @@ fn eta_text(secs: u64, lib: &Library) -> String {
     }
 }
 
-fn section_title(text: impl Into<gpui::SharedString>, count: Option<usize>) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(pal::text_soft())
-                .child(text.into()),
-        )
-        .children(count.map(|n| {
-            div()
-                .px_2()
-                .rounded_full()
-                .bg(pal::raised())
-                .text_xs()
-                .text_color(pal::muted())
-                .child(n.to_string())
-        }))
-}
-
 impl Library {
     /// The current download: large art, name, progress and figures, and the speed graph.
     fn current_download(&mut self, e: &progress::Entry, cx: &mut Context<Self>) -> Div {
@@ -164,100 +141,83 @@ impl Library {
         let percent = e
             .fraction()
             .filter(|_| downloading)
-            .map(|f| format!("{:.0}%", f * 100.));
+            .map(|f| {
+                if self.global.language == arkor_core::Language::Tr {
+                    format!("%{:.0}", f * 100.)
+                } else {
+                    format!("{:.0}%", f * 100.)
+                }
+            });
         let eta = e
             .eta_secs()
             .filter(|_| downloading)
-            .map(|s| format!("{} {}", eta_text(s, self), self.tr("left", "kaldı")));
+            .map(|s| {
+                if self.global.language == arkor_core::Language::Tr {
+                    match s {
+                        s if s >= 3600 => format!("Yaklaşık {} saat {} dakika", s / 3600, (s % 3600) / 60),
+                        s if s >= 60 => format!("Yaklaşık {} dakika", s / 60),
+                        _ => "Bir dakikadan az".to_string(),
+                    }
+                } else {
+                    format!("{} {}", eta_text(s, self), self.tr("left", "kaldı"))
+                }
+            });
         let queued = downloads::items().iter().any(|i| i.key == e.key);
 
-        // Speed graph: one bar per sample, scaled to the peak.
-        let graph = &self.downloads.speed;
-        let peak = graph.peak.max(1.);
-        let mut bars = div()
-            .h(px(84.))
-            .flex()
-            .items_end()
-            // The newest sample stays in view.
-            .justify_end()
-            .gap(px(1.))
-            .overflow_hidden();
-        for &v in graph.samples.iter() {
-            let h = ((v / peak) as f32 * 80.).max(1.);
-            bars = bars.child(
-                div()
-                    .w(px(2.))
-                    .h(px(h))
-                    .rounded_t(px(1.))
-                    .bg(pal::accent().opacity(0.75)),
-            );
-        }
-        let now = graph.samples.back().copied().unwrap_or(0.);
-        let stat = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .flex_col()
-                .child(div().text_xs().text_color(pal::faint()).child(label))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(value),
-                )
-        };
-        let graph_panel = div()
-            // Narrower windows leave the room to the name and the figures.
-            .w(px(if self.viewport_w < 1500. { 220. } else { 340. }))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded(px(12.))
-            .bg(pal::raised().opacity(0.35))
-            .child(bars)
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .child(stat(
-                        self.tr("Network", "Ağ"),
-                        format!("{}/s", progress::human_bytes(now as u64)),
-                    ))
-                    .child(stat(
-                        self.tr("Peak", "Tepe"),
-                        format!("{}/s", progress::human_bytes(graph.peak as u64)),
-                    )),
-            );
+        // The newest speed sample (the watcher samples every 0.3 s).
+        let now = self.downloads.speed.samples.back().copied().unwrap_or(0.);
 
         let key = e.key.clone();
         let key2 = e.key.clone();
-        style::card()
-            .p_5()
+        let line = [Some(size), (now > 0.).then(|| format!("{}/s", progress::human_bytes(now as u64))), eta]
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        // Only an unusual state is named; a plain download speaks for itself.
+        let plain = downloading && !e.external;
+        div()
             .flex()
             .items_center()
-            .gap_5()
-            .child(art(self, &e.key, 200., 112., cx))
+            .gap(px(24.))
+            .child(art(self, &e.key, 216., 100., cx))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(12.))
+                    .when(!plain, |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(pal::accent_light())
+                                .child(status),
+                        )
+                    })
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(pal::accent_light())
-                            .child(status.to_uppercase()),
-                    )
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(e.label.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(20.))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(e.label.clone()),
+                            )
+                            .children(percent.map(|p| {
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(pal::accent_light())
+                                    .child(p)
+                            })),
                     )
                     .child(
                         super::downloads_page::progress_bar(if downloading {
@@ -265,46 +225,50 @@ impl Library {
                         } else {
                             None
                         })
-                        .h(px(8.)),
+                        .h(px(6.)),
                     )
                     .child(
                         div()
-                            .flex()
-                            .justify_between()
-                            .gap_3()
                             .text_sm()
                             .text_color(pal::muted())
-                            .child(size)
-                            .child(div().flex().gap_3().children(eta).children(
-                                percent.map(|p| div().text_color(pal::accent_light()).child(p)),
-                            )),
-                    )
-                    .when(queued, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .pt_1()
-                                .child(
-                                    style::button("cur-pause", self.tr("Pause", "Duraklat"), false)
-                                        .child(style::icon("pause", 13., pal::muted()))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            downloads::pause(&key);
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    style::button("cur-cancel", self.tr("Cancel", "İptal"), false)
-                                        .child(style::icon("x", 13., pal::muted()))
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            downloads::cancel(&key2);
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                    }),
+                            .truncate()
+                            .child(line),
+                    ),
             )
-            .child(graph_panel)
+            .when(queued, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            style::icon_label_button(
+                                "cur-pause",
+                                "pause",
+                                self.tr("Pause", "Duraklat"),
+                                false,
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                downloads::pause(&key);
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            div()
+                                .id("cur-cancel")
+                                .text_center()
+                                .text_sm()
+                                .text_color(pal::muted())
+                                .cursor_pointer()
+                                .hover(|s| s.text_color(pal::danger()))
+                                .child(self.tr("Cancel", "İptal"))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    downloads::cancel(&key2);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
     }
 
     /// One row of "Up next" or "Completed".
@@ -318,11 +282,10 @@ impl Library {
         last: bool,
     ) -> Div {
         div()
-            .px_4()
-            .py_3()
+            .py(px(14.))
             .flex()
             .items_center()
-            .gap_4()
+            .gap(px(16.))
             .when(!last, |d| {
                 d.border_b_1().border_color(pal::glass_spec().border)
             })
@@ -333,15 +296,16 @@ impl Library {
                     .min_w_0()
                     .flex()
                     .flex_col()
+                    .gap(px(4.))
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .truncate()
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_sm()
                             .text_color(detail_color)
                             .truncate()
                             .child(detail),
@@ -351,10 +315,11 @@ impl Library {
     }
 
     /// Waiting, paused and failed downloads in the order they will run.
-    fn up_next(&mut self, cx: &mut Context<Self>) -> Div {
+    /// Waiting, paused and failed downloads as rows, in the order they will run.
+    fn queue_rows(&mut self, skip: Option<&str>, cx: &mut Context<Self>) -> Vec<Div> {
         let items: Vec<downloads::Item> = downloads::items()
             .into_iter()
-            .filter(|i| !progress::running(&i.key))
+            .filter(|i| !progress::running(&i.key) && Some(i.key.as_str()) != skip)
             .collect();
         let steam: Vec<steam_downloads::Item> = steam_downloads::items()
             .into_iter()
@@ -366,22 +331,8 @@ impl Library {
                 !i.running && !items.iter().any(|o| o.key == key) && !progress::running(&key)
             })
             .collect();
-        let mut out = div().flex().flex_col().gap_3().child(section_title(
-            self.tr("Up next", "Sıradakiler"),
-            Some(items.len() + steam.len()),
-        ));
-        if items.is_empty() && steam.is_empty() {
-            return out.child(
-                style::card()
-                    .px_4()
-                    .py_3()
-                    .text_sm()
-                    .text_color(pal::muted())
-                    .child(self.tr("Nothing waiting.", "Bekleyen bir şey yok.")),
-            );
-        }
-        let n = items.len() + steam.len();
-        let mut list = style::card().overflow_hidden().flex().flex_col();
+        let _ = (items.len(), steam.len());
+        let mut list: Vec<Div> = Vec::new();
         for (ix, item) in steam.iter().enumerate() {
             let key =
                 arkor_launch::shops::key(arkor_launch::shops::Shop::Steam, &item.appid.to_string());
@@ -393,7 +344,7 @@ impl Library {
                     progress::human_bytes(item.total)
                 );
             }
-            let picture = art(self, &key, 64., 36., cx);
+            let picture = art(self, &key, 116., 54., cx);
             let mut actions = div().flex().items_center().gap_2();
             if steam_control::on() {
                 let id = item.appid;
@@ -422,19 +373,18 @@ impl Library {
                         }),
                     ));
             }
-            list = list.child(self.queue_row(
+            list.push(self.queue_row(
                 picture,
                 item.name.clone(),
                 detail,
                 pal::muted(),
                 actions,
-                ix + 1 == n,
+                true,
             ));
         }
-        let after = steam.len();
         for (ix, item) in items.into_iter().enumerate() {
             let (detail, color) = match &item.state {
-                State::Queued => (self.tr("Waiting", "Bekliyor").to_string(), pal::muted()),
+                State::Queued => (self.tr("Up next", "Sıradaki").to_string(), pal::muted()),
                 State::Paused => (
                     self.tr("Paused", "Duraklatıldı").to_string(),
                     pal::warning(),
@@ -472,88 +422,98 @@ impl Library {
                         cx.notify();
                     })),
             });
-            actions = actions.child(style::icon_button(("q-remove", ix), "x", false).on_click(
-                cx.listener(move |_, _, _, cx| {
-                    downloads::cancel(&k3);
-                    cx.notify();
-                }),
-            ));
-            let picture = art(self, &item.key, 64., 36., cx);
-            list = list.child(self.queue_row(
+            actions = actions.child(
+                style::go_button(("q-remove", ix), self.tr("Remove from queue", "Sıradan çıkar"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        downloads::cancel(&k3);
+                        cx.notify();
+                    })),
+            );
+            let picture = art(self, &item.key, 116., 54., cx);
+            list.push(self.queue_row(
                 picture,
                 item.label,
                 detail,
                 color,
                 actions,
-                after + ix + 1 == n,
+                true,
             ));
         }
-        out = out.child(list);
-        out
+        list
     }
 
     /// What finished in this session, newest first.
     fn completed(&mut self, cx: &mut Context<Self>) -> Div {
         let done = downloads::history();
-        let mut head = div()
+        if done.is_empty() {
+            return div();
+        }
+        let head = div()
             .flex()
             .items_center()
             .justify_between()
-            .child(section_title(
-                self.tr("Completed", "Tamamlananlar"),
-                Some(done.len()),
-            ));
-        if !done.is_empty() {
-            head = head.child(
-                style::button("done-clear", self.tr("Clear", "Temizle"), false).on_click(
-                    cx.listener(|_, _, _, cx| {
-                        downloads::clear_history();
-                        cx.notify();
-                    }),
-                ),
-            );
-        }
-        let mut out = div().flex().flex_col().gap_3().child(head);
-        if done.is_empty() {
-            return out.child(
-                style::card()
-                    .px_4()
-                    .py_3()
+            .pb(px(8.))
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal::text())
+                    .child(self.tr("Completed", "Tamamlandı")),
+            )
+            .child(
+                div()
+                    .id("done-clear")
                     .text_sm()
                     .text_color(pal::muted())
-                    .child(self.tr(
-                        "Nothing finished yet in this session.",
-                        "Bu oturumda henüz biten bir şey yok.",
-                    )),
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(pal::text()))
+                    .child(self.tr("Clear", "Temizle"))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        downloads::clear_history();
+                        cx.notify();
+                    })),
             );
-        }
         let now = arkor_core::stats::now();
         let n = done.len();
-        let mut list = style::card().overflow_hidden().flex().flex_col();
+        let mut list = style::card()
+            .px(px(24.))
+            .pt(px(20.))
+            .pb(px(8.))
+            .flex()
+            .flex_col()
+            .child(head);
         for (ix, f) in done.into_iter().enumerate() {
             let when = super::game_page::ago(now.saturating_sub(f.at), self.global.language);
-            let (detail, color, icon, icolor) = if f.ok {
-                (
-                    format!("{} · {when}", f.report),
-                    pal::muted(),
-                    "circle-check",
-                    pal::success(),
-                )
-            } else {
-                (
-                    format!("{} · {when}", f.report),
-                    pal::danger(),
-                    "circle-alert",
-                    pal::danger(),
-                )
+            let game = arkor_launch::shops::parse_key(&f.key).map(|(shop, id, _)| (shop, id.to_string()));
+            let source = match &game {
+                Some((shop, _)) => shop.name().to_string(),
+                None => self.tr("Tool", "Araç").to_string(),
             };
-            let actions = div().child(style::icon(icon, 16., icolor));
-            let picture = art(self, &f.key, 64., 36., cx);
-            list =
-                list.child(self.queue_row(picture, f.label, detail, color, actions, ix + 1 == n));
+            let (detail, color) = if f.ok {
+                (format!("{source}  ·  {when}"), pal::muted())
+            } else {
+                (format!("{} · {when}", f.report), pal::danger())
+            };
+            let mut actions = div().flex().items_center().gap_2();
+            match game {
+                Some((shop, id)) if f.ok => {
+                    actions = actions.child(
+                        style::go_button(("done-play", ix), self.tr("Play", "Oyna"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.shop_play(shop, &id, cx))),
+                    );
+                }
+                _ => {
+                    actions = actions.child(style::icon(
+                        if f.ok { "circle-check" } else { "circle-alert" },
+                        18.,
+                        if f.ok { pal::success() } else { pal::danger() },
+                    ))
+                }
+            }
+            let picture = art(self, &f.key, 116., 54., cx);
+            list = list.child(self.queue_row(picture, f.label, detail, color, actions, ix + 1 == n));
         }
-        out = out.child(list);
-        out
+        list
     }
 
     /// Why downloads wait, and when they may run.
@@ -635,38 +595,93 @@ impl Library {
         cx.notify();
     }
 
-    /// The overview: current download, up next, completed.
+    /// The top of the download card: what downloads now, or else the first paused item
+    /// (with Resume). The key shown, so the queue does not list it twice.
+    fn download_head(&mut self, cx: &mut Context<Self>) -> Option<(Div, String)> {
+        let active = progress::list();
+        let mut shown: Vec<_> = active.iter().collect();
+        // Real downloads first; parts only being checked come after.
+        shown.sort_by_key(|e| e.phase == Phase::Preparing);
+        if let Some(e) = shown.first() {
+            let key = e.key.clone();
+            return Some((self.current_download(e, cx), key));
+        }
+        let item = downloads::items()
+            .into_iter()
+            .find(|i| matches!(i.state, State::Paused))?;
+        let key = item.key.clone();
+        let k = item.key.clone();
+        let body = div()
+            .flex()
+            .items_center()
+            .gap(px(24.))
+            .child(art(self, &item.key, 216., 100., cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(item.label.clone()),
+                    )
+                    .child(super::downloads_page::progress_bar(Some(0.)).h(px(6.)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(pal::muted())
+                            .child(self.tr("Paused", "Duraklatıldı")),
+                    ),
+            )
+            .child(
+                style::icon_label_button("cur-resume", "play", self.tr("Resume", "Devam et"), false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.enqueue_download(&k, cx))),
+            );
+        Some((body, key))
+    }
+
+    /// The overview: the download card, then what finished.
     pub(super) fn downloads_overview(&mut self, cx: &mut Context<Self>) -> Div {
         self.check_hold(cx);
-        let active = progress::list();
-        let mut out = div().flex().flex_col().gap_5();
-        // Real downloads first; parts only being checked come after.
-        let mut shown: Vec<_> = active.iter().collect();
-        shown.sort_by_key(|e| e.phase == Phase::Preparing);
-        match shown.first() {
-            Some(e) => out = out.child(self.current_download(e, cx)),
+        let mut out = div().flex().flex_col().gap(px(16.));
+        match self.download_head(cx) {
+            Some((head, key)) => {
+                let mut card = style::card().px(px(20.)).py(px(20.)).flex().flex_col().child(head);
+                // Further transfers at the same time, compact.
+                let others: Vec<_> = progress::list().into_iter().filter(|e| e.key != key).collect();
+                for e in others {
+                    let detail = match e.fraction() {
+                        Some(f) if e.phase == Phase::Downloading => format!("{:.0}%", f * 100.),
+                        _ => self.tr("Checking for updates", "Güncellemeler denetleniyor").to_string(),
+                    };
+                    let picture = art(self, &e.key, 116., 54., cx);
+                    card = card.child(
+                        div().mt(px(14.)).border_t_1().border_color(pal::glass_spec().border).child(
+                            self.queue_row(picture, e.label.clone(), detail, pal::muted(), div(), true),
+                        ),
+                    );
+                }
+                out = out.child(card);
+            }
             None => {
                 out = out.child(
                     style::card()
-                        .p_5()
+                        .p(px(20.))
                         .flex()
                         .items_center()
                         .gap_4()
-                        .child(
-                            div()
-                                .size(px(44.))
-                                .rounded(px(12.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .bg(pal::success().opacity(0.12))
-                                .child(style::icon("circle-check", 22., pal::success())),
-                        )
+                        .child(style::icon_tile("circle-check", 44., pal::success()))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(
+                                .gap(px(2.))
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
                                     self.tr("Nothing is downloading", "Şu an bir şey inmiyor"),
                                 ))
                                 .child(widgets::label(
@@ -676,27 +691,47 @@ impl Library {
                 )
             }
         }
-        // Further transfers at the same time, compact.
-        for e in shown.iter().skip(1) {
-            let detail = match e.fraction() {
-                Some(f) if e.phase == Phase::Downloading => format!("{:.0}%", f * 100.),
-                _ => self
-                    .tr("Checking for updates", "Güncellemeler denetleniyor")
-                    .to_string(),
-            };
-            let picture = art(self, &e.key, 64., 36., cx);
-            out = out.child(style::card().child(self.queue_row(
-                picture,
-                e.label.clone(),
-                detail,
-                pal::muted(),
-                div(),
-                true,
-            )));
-        }
-        out.child(self.download_rules(cx))
-            .child(self.up_next(cx))
+        out.child(self.completed(cx))
+    }
+
+    /// The queue tab: the download card with what waits under it, what finished, and when
+    /// downloads may run.
+    pub(super) fn downloads_queue_tab(&mut self, cx: &mut Context<Self>) -> Div {
+        self.check_hold(cx);
+        let head = self.download_head(cx);
+        let skip = head.as_ref().map(|(_, k)| k.clone());
+        let rows = self.queue_rows(skip.as_deref(), cx);
+        let card = if head.is_none() && rows.is_empty() {
+            style::card()
+                .px(px(20.))
+                .py(px(16.))
+                .text_sm()
+                .text_color(pal::muted())
+                .child(self.tr("Nothing waiting.", "Bekleyen bir şey yok."))
+        } else {
+            let has_head = head.is_some();
+            let mut card = style::card().px(px(20.)).py(px(20.)).flex().flex_col();
+            if let Some((h, _)) = head {
+                card = card.child(h);
+            }
+            for (ix, r) in rows.into_iter().enumerate() {
+                card = card.child(
+                    div()
+                        .when(has_head || ix > 0, |d| {
+                            d.mt(px(14.)).border_t_1().border_color(pal::glass_spec().border)
+                        })
+                        .child(r),
+                );
+            }
+            card
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(card)
             .child(self.completed(cx))
+            .child(self.download_rules(cx))
     }
 
     /// Asks again (in the background) why downloads wait, every few seconds while shown.

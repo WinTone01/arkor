@@ -510,19 +510,6 @@ pub fn pill(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
         })
 }
 
-/// A page with sections: the pills on top, the chosen section under them.
-pub fn with_side_nav(nav: impl IntoElement, content: impl IntoElement) -> Div {
-    div().flex().flex_col().gap(px(20.)).child(nav).child(
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(content),
-    )
-}
-
 /// A back link, e.g. "← Library" above a sub-page.
 pub fn back_link(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
@@ -540,4 +527,234 @@ pub fn back_link(id: &'static str, label: impl Into<SharedString>) -> Stateful<D
         .hover(|s| s.text_color(pal::text()))
         .child(icon("arrow-left", 16., pal::muted()))
         .child(label.into())
+}
+
+/// A page's head as in the design: a big title with an optional action on its right, and
+/// a lead line under it that says what the page is for.
+pub fn page_head(
+    title: impl Into<SharedString>,
+    lead: impl Into<SharedString>,
+    action: Option<gpui::AnyElement>,
+) -> Div {
+    let lead: SharedString = lead.into();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(32.))
+                        .line_height(px(42.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal::text())
+                        .child(title.into()),
+                )
+                .children(action),
+        )
+        .when(!lead.is_empty(), |d| {
+            d.child(div().text_color(pal::muted()).child(lead))
+        })
+}
+
+/// A card of rows split by hairlines, optionally under a title of its own.
+pub fn rows_card(title: Option<SharedString>, rows: Vec<gpui::AnyElement>) -> Div {
+    let line = pal::glass_spec().border;
+    card()
+        .flex()
+        .flex_col()
+        .px(px(24.))
+        .py(px(8.))
+        .when_some(title, |d, t| {
+            d.child(
+                div()
+                    .py(px(16.))
+                    .border_b_1()
+                    .border_color(line)
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal::text())
+                    .child(t),
+            )
+        })
+        .children(rows.into_iter().enumerate().map(|(ix, r)| {
+            div()
+                .when(ix > 0, |d| d.border_t_1().border_color(line))
+                .child(r)
+        }))
+}
+
+/// One row of a `rows_card`: a title and a sentence on the left, `right` on the right.
+pub fn row(
+    title: impl Into<SharedString>,
+    desc: impl Into<SharedString>,
+    right: Option<gpui::AnyElement>,
+) -> Div {
+    let desc: SharedString = desc.into();
+    div()
+        .flex()
+        .items_center()
+        .gap_4()
+        .py(px(14.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(pal::text())
+                        .child(title.into()),
+                )
+                .when(!desc.is_empty(), |d| {
+                    d.child(div().text_sm().text_color(pal::muted()).child(desc))
+                }),
+        )
+        .children(right)
+}
+
+/// A quiet button that leads to another page: "› Set up".
+pub fn go_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .h(px(34.))
+        .px(px(12.))
+        .rounded(px(9.))
+        .bg(pal::raised())
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(pal::text())
+        .cursor_pointer()
+        .hover(|h| h.bg(pal::lift(pal::raised(), if pal::is_light() { -0.035 } else { 0.05 })))
+        .child(icon("chevron-right", 14., pal::text()))
+        .child(label.into())
+}
+
+/// A help note on a raised surface: a question mark, a title and what to know.
+pub fn note(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(14.))
+        .px(px(22.))
+        .py(px(18.))
+        .rounded(px(12.))
+        .bg(pal::raised())
+        .child(div().pt(px(2.)).child(icon("circle-question-mark", 18., pal::accent_light())))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(pal::text())
+                        .child(title.into()),
+                )
+                .child(div().text_sm().text_color(pal::muted()).child(text.into())),
+        )
+}
+
+/// A coloured square holding an icon, as on the design's category cards.
+pub fn icon_tile(name: &str, size: f32, tint: Hsla) -> Div {
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(size * 0.25))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(tint.opacity(if pal::is_light() { 0.14 } else { 0.22 }))
+        .child(icon(name, size * 0.48, tint))
+}
+
+/// A button with an icon before its words.
+pub fn icon_label_button(
+    id: impl Into<ElementId>,
+    icon_name: &str,
+    label: impl Into<SharedString>,
+    primary: bool,
+) -> Stateful<Div> {
+    let color = if primary { pal::on_accent() } else { pal::text() };
+    button(id, SharedString::default(), primary)
+        .child(icon(icon_name, 15., color))
+        .child(label.into())
+}
+
+/// A form field's label, above its field.
+pub fn form_label(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(14.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(pal::text())
+        .child(text.into())
+}
+
+/// A full-width field that opens a file or folder picker: the chosen path, or a hint.
+pub fn picker_field(
+    id: impl Into<ElementId>,
+    value: Option<SharedString>,
+    placeholder: impl Into<SharedString>,
+    icon_name: &str,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .cursor_pointer()
+        .h(px(40.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(pal::accent())
+        .bg(pal::card())
+        .text_size(px(14.))
+        .child(match value {
+            Some(v) => div().min_w_0().truncate().text_color(pal::text()).child(v),
+            None => div().min_w_0().truncate().text_color(pal::muted()).child(placeholder.into()),
+        })
+        .child(icon(icon_name, 16., pal::muted()))
+}
+
+/// A card holding a form: fields with labels, then rows, then its button.
+pub fn form_card() -> Div {
+    card().flex().flex_col().gap(px(14.)).px(px(24.)).py(px(22.))
+}
+
+/// A labelled field with a short explanation under its label.
+pub fn form_field_hint(
+    label: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
+    field: impl IntoElement,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(form_label(label))
+        .child(div().text_xs().text_color(pal::muted()).child(hint.into()))
+        .child(div().pt(px(4.)).child(field))
+}
+
+/// A labelled field of a `form_card`.
+pub fn form_field(label: impl Into<SharedString>, field: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(px(10.)).child(form_label(label)).child(field)
 }

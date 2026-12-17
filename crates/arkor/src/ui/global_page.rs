@@ -17,16 +17,22 @@ pub(super) enum SettingsTab {
     Integrations,
     Backups,
     Shortcuts,
+    Privacy,
+    Clips,
+    Updates,
 }
 
 impl SettingsTab {
-    pub(super) const ALL: [SettingsTab; 6] = [
+    pub(super) const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Appearance,
         SettingsTab::Defaults,
         SettingsTab::Integrations,
         SettingsTab::Backups,
         SettingsTab::Shortcuts,
+        SettingsTab::Privacy,
+        SettingsTab::Clips,
+        SettingsTab::Updates,
     ];
 }
 
@@ -147,7 +153,7 @@ impl Library {
                         cx.notify();
                     })),
                 )
-                .child(self.render_hud_editor(&hud, cx));
+                .child(self.render_hud_editor(&hud, None, None, cx));
         }
         let mut languages = div().flex().gap_2();
         for (ix, (lang, name)) in i18n::LANGUAGES.into_iter().enumerate() {
@@ -218,164 +224,207 @@ impl Library {
                 }))
         };
         let content = match tab {
-            SettingsTab::General => div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(self.render_app_update(cx))
-                .child(self.render_pin_settings(cx))
-                .child(
-                    widgets::section(self.tr("Language", "Dil")).child(widgets::setting_row(
-                        self.tr("Interface language", "Arayüz dili"),
-                        self.tr("Every page and message of Arkor.", "Arkor'un tüm sayfaları ve mesajları."),
-                        languages,
-                    )),
-                )
-                .child(
-                    widgets::section(self.tr("Window and start-up", "Pencere ve açılış"))
-                        .child(widgets::setting_row(
-                            self.tr("Keep running in the tray", "Kapatınca tepside çalışsın"),
-                            self.tr("Closing the window leaves Arkor running in the tray (applies on next start).", "Pencere kapanınca Arkor tepside çalışmaya devam eder (sonraki açılışta geçerli)."),
-                            switch("tray", self.global.tray, cx, |this| this.global.tray = !this.global.tray),
-                        ))
-                        .child(widgets::divider())
-                        .child(widgets::setting_row(
-                            self.tr("Start with the system", "Sistemle başlat"),
-                            self.tr("Starts minimized to the tray.", "Tepside küçültülmüş başlar."),
-                            widgets::switch(self.global.autostart)
-                                .id("autostart")
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.global.autostart = !this.global.autostart;
-                                    let result = super::tray::set_autostart(this.global.autostart);
+            SettingsTab::General => {
+                let row = |title: &'static str, desc: &'static str, right: gpui::AnyElement| {
+                    style::row(title, desc, Some(right)).into_any_element()
+                };
+                let games_dir = div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        style::go_button("games-dir", self.tr("Change", "Değiştir")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let title =
+                                    this.tr("Where to install games", "Oyunların kurulacağı yer");
+                                this.prompt_path(true, title, cx, |this, path, _| {
+                                    this.global.games_dir = Some(path);
                                     this.save();
-                                    if result.is_err() {
-                                        this.report(result);
-                                    }
-                                    cx.notify();
-                                })),
-                        ))
-                        .child(widgets::divider())
-                        .child(widgets::setting_row(
-                            self.tr("Start in console mode", "Konsol modunda başlat"),
-                            self.tr("The full-screen gamepad interface (F11 switches it).", "Tam ekran oyun kolu arayüzü (F11 ile geçilir)."),
-                            switch("start-console", self.global.start_in_console, cx, |this| {
-                                this.global.start_in_console = !this.global.start_in_console
+                                });
                             }),
-                        ))
-                        .child(widgets::divider())
-                        .child(widgets::setting_row(
-                            self.tr("Splash window while starting", "Başlarken açılış penceresi"),
-                            self.tr("A small window for a few seconds.", "Birkaç saniyelik küçük bir pencere."),
-                            switch("splash", self.global.splash, cx, |this| this.global.splash = !this.global.splash),
-                        ))
-                        .child(widgets::divider())
-                        .child(widgets::setting_row(
-                            self.tr("Close Arkor when a game starts", "Oyun açılınca Arkor'u kapat"),
-                            self.tr("The game keeps running.", "Oyun çalışmaya devam eder."),
-                            switch("close-on-launch", self.global.close_on_launch, cx, |this| {
-                                this.global.close_on_launch = !this.global.close_on_launch
-                            }),
-                        )),
-                )
-                .child(self.render_clips(cx))
-                                .child(
-                    widgets::section("Steam").child(widgets::setting_row(
-                        self.tr("Control Steam", "Steam'i yönet"),
-                        self.steam_control_text(),
-                        {
-                            let on = self.global.steam_control;
-                            let text = if on {
-                                self.tr("Switch off", "Kapat")
-                            } else {
-                                self.tr("Switch on", "Aç")
-                            };
-                            style::button("steam-control", text, on).on_click(cx.listener(
-                                move |this, _, _, cx| this.set_steam_control(!on, cx),
-                            ))
-                        },
-                    )),
-                )
-                .child(
-                    widgets::section(self.tr("Store games", "Mağaza oyunları"))
-                        .child(widgets::setting_row(
-                            self.tr("Saves follow the stores' clouds", "Kayıtlar mağaza bulutuyla eşitlensin"),
-                            self.tr(
-                                "Epic and GOG games: newer saves are fetched before a game starts and uploaded when it ends. Copies are kept; each game can be set on its own.",
-                                "Epic ve GOG oyunları: yeni kayıtlar oyun başlamadan alınır, kapanınca yüklenir. Kopyalar saklanır; her oyun ayrıca ayarlanabilir.",
-                            ),
-                            switch("cloud-saves-all", !self.global.no_cloud_saves, cx, |this| {
-                                this.global.no_cloud_saves = !this.global.no_cloud_saves
-                            }),
-                        ))
-                        .child(widgets::divider())
-                        .child(
-                        widgets::setting_row(
-                            self.tr("Games folder", "Oyun klasörü"),
-                            self.global.games_dir().display().to_string(),
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    style::button(
-                                        "games-dir",
-                                        self.tr("Change…", "Değiştir…"),
-                                        false,
-                                    )
-                                    .child(style::icon("folder-open", 13., style::pal::muted()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let title = this.tr(
-                                            "Where to install games",
-                                            "Oyunların kurulacağı yer",
-                                        );
-                                        this.prompt_path(true, title, cx, |this, path, _| {
-                                            this.global.games_dir = Some(path);
-                                            this.save();
-                                        });
-                                    })),
-                                )
-                                .when(self.global.games_dir.is_some(), |d| {
-                                    d.child(
-                                        style::button(
-                                            "games-dir-default",
-                                            self.tr("Default", "Varsayılan"),
-                                            false,
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.global.games_dir = None;
-                                                this.save();
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    )
-                                }),
                         ),
+                    )
+                    .when(self.global.games_dir.is_some(), |d| {
+                        d.child(
+                            style::button(
+                                "games-dir-default",
+                                self.tr("Default", "Varsayılan"),
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.global.games_dir = None;
+                                this.save();
+                                cx.notify();
+                            })),
+                        )
+                    });
+                let rows = vec![
+                    row(
+                        self.tr("Interface language", "Arayüz dili"),
+                        self.tr("Used in menus and messages.", "Menülerde ve mesajlarda kullanılan dil."),
+                        languages.into_any_element(),
                     ),
-                ),
+                    row(
+                        self.tr("Open with the computer", "Bilgisayarla birlikte aç"),
+                        self.tr("Arkor starts in the background, in the tray.", "Arkor arka planda, tepside başlar."),
+                        widgets::switch(self.global.autostart)
+                            .id("autostart")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.global.autostart = !this.global.autostart;
+                                let result = super::tray::set_autostart(this.global.autostart);
+                                this.save();
+                                if result.is_err() {
+                                    this.report(result);
+                                }
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    ),
+                    row(
+                        self.tr("Keep running when closed", "Kapatınca arka planda tut"),
+                        self.tr("Downloads go on, in the tray (from the next start).", "İndirmeler tepside devam eder (sonraki açılıştan itibaren)."),
+                        switch("tray", self.global.tray, cx, |this| this.global.tray = !this.global.tray)
+                            .into_any_element(),
+                    ),
+                    row(
+                        self.tr("Start in console mode", "Konsol modunda başla"),
+                        self.tr("Full screen, for the gamepad (F11 switches).", "Oyun koluyla tam ekran kullanım (F11 ile geçilir)."),
+                        switch("start-console", self.global.start_in_console, cx, |this| {
+                            this.global.start_in_console = !this.global.start_in_console
+                        })
+                        .into_any_element(),
+                    ),
+                    row(
+                        self.tr("Splash screen", "Açılış ekranı"),
+                        self.tr("Show Arkor's logo while it starts.", "Arkor başlangıç logosunu göster."),
+                        switch("splash", self.global.splash, cx, |this| this.global.splash = !this.global.splash)
+                            .into_any_element(),
+                    ),
+                    row(
+                        self.tr("Close Arkor when a game starts", "Oyun açıldığında Arkor'u kapat"),
+                        self.tr("The game keeps running.", "Oyun çalışmaya devam eder."),
+                        switch("close-on-launch", self.global.close_on_launch, cx, |this| {
+                            this.global.close_on_launch = !this.global.close_on_launch
+                        })
+                        .into_any_element(),
+                    ),
+                    style::row(
+                        self.tr("Games folder", "Oyun klasörü"),
+                        format!(
+                            "{} · {}",
+                            self.tr("Where new games are installed", "Yeni oyunların yükleneceği yer"),
+                            self.global.games_dir().display()
+                        ),
+                        Some(games_dir.into_any_element()),
+                    )
+                    .into_any_element(),
+                    row(
+                        self.tr("Disk space", "Disk alanı"),
+                        self.tr("What takes room, and leftovers.", "Neyin yer kapladığı ve artık dosyalar."),
+                        style::go_button("general-storage", self.tr("Storage", "Depolama"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open(Some("downloads#storage"));
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    ),
+                ];
+                style::rows_card(None, rows)
+            }
+            SettingsTab::Privacy => {
+                let has_pin = self.global.hidden_pin.is_some();
+                let sync = self
+                    .global
+                    .sync
+                    .folder
+                    .as_ref()
+                    .map(|f| f.display().to_string());
+                let info_on = !self.global.no_game_info;
+                let rows = vec![
+                    style::row(
+                        self.tr("Hidden games", "Gizli oyunlar"),
+                        if has_pin {
+                            self.tr("A PIN is asked before they show.", "Gösterirken PIN isteniyor.")
+                        } else {
+                            self.tr("No PIN yet: set one below.", "Henüz PIN yok: aşağıdan oluştur.")
+                        },
+                        Some(
+                            style::tag(
+                                if has_pin { self.tr("PIN on", "PIN açık") } else { self.tr("No PIN", "PIN yok") },
+                                if has_pin { style::pal::accent() } else { style::pal::muted() },
+                            )
+                            .into_any_element(),
+                        ),
+                    )
+                    .into_any_element(),
+                    style::row(
+                        self.tr("Sync with a folder", "Klasörle eşitle"),
+                        sync.unwrap_or_else(|| {
+                            self.tr("Choose a folder your computers share.", "Bilgisayarların paylaştığı bir klasör seç.").into()
+                        }),
+                        Some(
+                            style::tag(
+                                if self.global.sync.folder.is_some() { self.tr("On", "Açık") } else { self.tr("Off", "Kapalı") },
+                                style::pal::accent(),
+                            )
+                            .into_any_element(),
+                        ),
+                    )
+                    .into_any_element(),
+                    style::row(
+                        self.tr("Cloud storage", "Bulut depolama"),
+                        self.tr("Optional rclone connection.", "İsteğe bağlı rclone bağlantısı."),
+                        Some(
+                            style::tag(
+                                if self.global.sync.rclone.is_some() { self.tr("Connected", "Bağlı") } else { self.tr("Not connected", "Bağlı değil") },
+                                style::pal::accent(),
+                            )
+                            .into_any_element(),
+                        ),
+                    )
+                    .into_any_element(),
+                    style::row(
+                        self.tr("Game information", "Oyun bilgileri"),
+                        self.tr("Fetch descriptions and pictures from the internet.", "İnternetten açıklamaları ve görselleri getir."),
+                        Some(
+                            widgets::switch(info_on)
+                                .id("privacy-info")
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.global.no_game_info = info_on;
+                                    this.save();
+                                    cx.notify();
+                                }))
+                                .into_any_element(),
+                        ),
+                    )
+                    .into_any_element(),
+                ];
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(style::rows_card(None, rows))
+                    .child(self.render_pin_settings(cx))
+                    .child(self.render_sync_settings(cx))
+            }
+            SettingsTab::Clips => self.render_clips(cx),
+            SettingsTab::Updates => self.render_updates_settings(cx),
             SettingsTab::Appearance => self.render_appearance(_window, cx),
             SettingsTab::Defaults => self.render_defaults(cx),
             SettingsTab::Integrations => div()
                 .flex()
                 .flex_col()
                 .gap_4()
+                .child(self.render_links_summary(cx))
                 .child(
                     widgets::section(self.tr("Cover art (SteamGridDB)", "Kapak resimleri (SteamGridDB)"))
                         .child(sgdb),
                 )
                 .child(self.render_info_settings(cx))
                 .child(self.render_sync_settings(cx))
-                .child(self.render_sunshine(cx))
                 .child(
                     widgets::section("Discord")
-                        .child(widgets::setting_row(
-                            self.tr("Show what you play on Discord", "Ne oynadığını Discord'da göster"),
-                            self.tr("Needs the Discord app running.", "Discord uygulamasının açık olması gerekir."),
-                            switch("discord", self.global.discord.enabled, cx, |this| {
-                                this.global.discord.enabled = !this.global.discord.enabled
-                            }),
-                        ))
-                        .child(widgets::divider())
                         .child(widgets::label(self.tr(
                             "Application ID (create an application at discord.com/developers; its name is what Discord shows):",
                             "Uygulama kimliği (discord.com/developers'ta bir uygulama oluştur; Discord onun adını gösterir):",
@@ -387,9 +436,19 @@ impl Library {
         };
         // The Settings overview leads here; each part is its own page.
         let _ = nav;
-        let (title, note) = self.settings_tab_text(tab);
+        let (title, _) = self.settings_tab_text(tab);
         div()
-            .child(Self::header(title, note))
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(style::page_head(
+                title,
+                self.tr(
+                    "These choices apply across Arkor.",
+                    "Bu tercihler Arkor genelinde geçerlidir.",
+                ),
+                None,
+            ))
             .child(content)
     }
 
@@ -481,40 +540,112 @@ impl Library {
         picker
     }
 
+    /// Settings → Connections: every service on one card, as in the design.
+    fn render_links_summary(&mut self, cx: &mut Context<Self>) -> Div {
+        use super::style;
+        let tag = |t: &'static str| style::tag(t, style::pal::accent()).into_any_element();
+        let flip = |id: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Self, bool, &mut Context<Self>)| {
+            widgets::switch(on)
+                .id(id)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    f(this, on, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let has_sgdb = !self.global.steamgriddb_key.is_empty();
+        let has_igdb = self.info_igdb.unwrap_or(false);
+        let sunshine_found = arkor_launch::sunshine::config().is_some();
+        let rows = vec![
+            style::row(
+                self.tr("Stores", "Mağazalar"),
+                "Steam, Epic Games, GOG, Amazon Games.",
+                Some(
+                    style::go_button("links-stores", self.tr("Accounts", "Hesaplar"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.go(super::shell::Nav::Shops, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+            style::row(
+                "SteamGridDB",
+                self.tr("An API key for custom covers (below).", "Özel oyun kapakları için API anahtarı (aşağıda)."),
+                Some(tag(if has_sgdb { self.tr("Key added", "Anahtar eklendi") } else { self.tr("Add a key", "Anahtar ekle") })),
+            ),
+            style::row(
+                "IGDB",
+                self.tr("More game information and pictures (below).", "Daha çok oyun bilgisi ve görsel (aşağıda)."),
+                Some(tag(if has_igdb { self.tr("Connected", "Bağlı") } else { self.tr("Optional", "İsteğe bağlı") })),
+            ),
+            style::row(
+                "Discord",
+                self.tr("Show what you play. Needs the Discord app running.", "Oynadığın oyunu göster. Discord uygulamasının açık olması gerekir."),
+                Some(flip("discord", self.global.discord.enabled, cx, |this, on, _| {
+                    this.global.discord.enabled = !on;
+                    this.save();
+                })),
+            ),
+            style::row(
+                "Sunshine / Apollo",
+                if sunshine_found {
+                    self.tr("Add your games to the streaming list (Moonlight).", "Oyunlarını yayın listesine ekle (Moonlight).")
+                } else {
+                    self.tr("Sunshine is not set up on this computer.", "Bu bilgisayarda Sunshine kurulu değil.")
+                },
+                Some(if sunshine_found || self.global.sunshine {
+                    flip("sunshine", self.global.sunshine, cx, |this, on, cx| {
+                        this.global.sunshine = !on;
+                        this.save();
+                        this.sunshine_sync(cx);
+                    })
+                } else {
+                    tag(self.tr("Not installed", "Kurulu değil"))
+                }),
+            ),
+            style::row(
+                "RetroAchievements",
+                self.tr("Achievements for old console games.", "Eski konsol oyunları için başarımlar."),
+                Some(
+                    style::go_button("links-ra", self.tr("Open", "Aç"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("emulators#achievements"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            ),
+            style::row(
+                "Steam",
+                self.steam_control_text(),
+                Some({
+                    let on = self.global.steam_control;
+                    widgets::switch(on)
+                        .id("steam-control")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_steam_control(!on, cx)))
+                        .into_any_element()
+                }),
+            ),
+        ];
+        style::rows_card(None, rows.into_iter().map(|r| r.into_any_element()).collect())
+    }
+
     fn render_shortcut_list(&self) -> Div {
-        use super::style::pal;
-        let mut list = div().flex().flex_col().gap_1();
-        for (keys, en, tr) in super::shell::SHORTCUTS {
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div().w(px(150.)).flex().child(
-                            div()
-                                .flex_none()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(pal::border_strong())
-                                .bg(pal::raised().opacity(0.6))
-                                .text_xs()
-                                .font_family("monospace")
-                                .text_color(pal::text_soft())
-                                .child(keys),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(pal::text_soft())
-                            .child(self.tr(en, tr)),
-                    ),
-            );
-        }
-        widgets::section(self.tr("Keyboard shortcuts", "Klavye kısayolları")).child(list)
+        use super::style;
+        let rows = super::shell::SHORTCUTS
+            .iter()
+            .map(|(keys, en, tr)| {
+                style::row(
+                    self.tr(en, tr),
+                    "",
+                    Some(style::tag(*keys, style::pal::accent()).into_any_element()),
+                )
+                .into_any_element()
+            })
+            .collect();
+        style::rows_card(None, rows)
     }
 
     fn edit_look(
@@ -1128,69 +1259,59 @@ impl Library {
             ))
         };
         use super::style::{self, pal};
-        let now_card = widgets::section(self.tr("Back up now", "Şimdi yedekle"))
-            .child(widgets::setting_row(
-                self.tr("Backup folder", "Yedek klasörü"),
-                b.dest_dir().display().to_string(),
-                style::button("backup-dest", self.tr("Change…", "Değiştir…"), false)
-                    .child(style::icon("folder-open", 13., pal::muted()))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let title = this.tr("Choose the backup folder", "Yedek klasörünü seç");
-                        this.prompt_path(true, title, cx, |this, path, _| {
-                            this.global.backup.dest = Some(path);
-                            this.save();
-                        });
-                    })),
-            ))
-            .child(widgets::divider())
-            .child(widgets::setting_row(
+        let row = |title: &'static str, desc: String, right: gpui::AnyElement| {
+            style::row(title, desc, Some(right)).into_any_element()
+        };
+        let chips = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(every(0, 0, self.tr("Off", "Kapalı"), cx))
+            .child(every(1, 1, self.tr("Daily", "Günlük"), cx))
+            .child(every(2, 7, self.tr("Weekly", "Haftalık"), cx))
+            .child(every(3, 30, self.tr("Monthly", "Aylık"), cx));
+        // The newest backup in the folder: when and how big.
+        let last = std::fs::read_dir(b.dest_dir())
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                let at = m.modified().ok()?;
+                m.is_file().then_some((at, m.len()))
+            })
+            .max_by_key(|(t, _)| *t);
+        let last_text = match last {
+            Some((t, size)) => {
+                let secs = t.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+                format!(
+                    "{}  ·  {}",
+                    super::game_page::ago(secs, self.global.language),
+                    arkor_launch::progress::human_bytes(size)
+                )
+            }
+            None => self.tr("None yet.", "Henüz yok.").to_string(),
+        };
+        let mut rows = vec![
+            row(
+                self.tr("Back up my settings", "Ayarlarımı yedekle"),
                 self.tr(
-                    "Include Arkor's prefixes",
-                    "Arkor'un prefix'lerini dahil et",
-                ),
-                self.tr(
-                    "Game installs inside them make the file large.",
-                    "İçlerindeki oyun kurulumları dosyayı büyütür.",
-                ),
-                widgets::switch(self.backup_prefixes)
-                    .id("backup-prefixes")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.backup_prefixes = !this.backup_prefixes;
-                        cx.notify();
-                    })),
-            ))
-            .child(
-                div().flex().pt_1().child(
-                    widgets::primary_button("backup-now", self.tr("Back up now", "Şimdi yedekle"))
-                        .child(style::icon("archive", 14., pal::on_accent()))
-                        .on_click(cx.listener(|this, _, _, cx| this.backup_now(cx))),
-                ),
-            );
-        let mut auto = widgets::section(self.tr("Automatic backup", "Otomatik yedek")).child(
-            widgets::setting_row(
-                self.tr("How often", "Ne sıklıkla"),
-                self.tr(
-                    "Checked when Arkor starts.",
-                    "Arkor açılırken kontrol edilir.",
-                ),
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(every(0, 0, self.tr("Off", "Kapalı"), cx))
-                    .child(every(1, 1, self.tr("Daily", "Günlük"), cx))
-                    .child(every(2, 7, self.tr("Weekly", "Haftalık"), cx))
-                    .child(every(3, 30, self.tr("Monthly", "Aylık"), cx)),
+                    "Game profiles and Arkor's settings, on their own. Checked when Arkor starts.",
+                    "Oyun profilleri ve Arkor ayarları, kendiliğinden. Arkor açılırken kontrol edilir.",
+                )
+                .into(),
+                chips.into_any_element(),
             ),
-        );
+        ];
         if b.every_days > 0 {
-            auto = auto.child(widgets::divider()).child(widgets::setting_row(
+            rows.push(row(
                 self.tr("Keep", "Sakla"),
                 self.tr(
                     "Older automatic backups are deleted.",
                     "Daha eski otomatik yedekler silinir.",
-                ),
+                )
+                .into(),
                 widgets::stepper_control(
                     b.keep.to_string(),
                     widgets::step_button("keep-", "−").on_click(cx.listener(|this, _, _, cx| {
@@ -1203,9 +1324,92 @@ impl Library {
                         this.save();
                         cx.notify();
                     })),
-                ),
+                )
+                .into_any_element(),
             ));
         }
+        rows.push(row(
+            self.tr("Last backup", "Son yedek"),
+            last_text,
+            style::tag(
+                if last.is_some() { self.tr("Done", "Tamamlandı") } else { self.tr("None", "Yok") },
+                pal::accent(),
+            )
+            .into_any_element(),
+        ));
+        rows.push(row(
+            self.tr("Backup folder", "Yedekleme klasörü"),
+            b.dest_dir().display().to_string(),
+            style::go_button("backup-dest", self.tr("Change", "Değiştir"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let title = this.tr("Choose the backup folder", "Yedek klasörünü seç");
+                    this.prompt_path(true, title, cx, |this, path, _| {
+                        this.global.backup.dest = Some(path);
+                        this.save();
+                    });
+                }))
+                .into_any_element(),
+        ));
+        rows.push(row(
+            self.tr("Include Arkor's prefixes", "Arkor'un prefix'lerini dahil et"),
+            self.tr(
+                "Game installs inside them make the file large.",
+                "İçlerindeki oyun kurulumları dosyayı büyütür.",
+            )
+            .into(),
+            widgets::switch(self.backup_prefixes)
+                .id("backup-prefixes")
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.backup_prefixes = !this.backup_prefixes;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ));
+        rows.push(row(
+            self.tr("Use on another computer", "Başka bir bilgisayarda kullan"),
+            self.tr("Sync your settings between devices.", "Ayarlarını cihazların arasında eşitle.").into(),
+            style::go_button("backup-sync", self.tr("Sync", "Eşitleme"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open(Some("settings#privacy"));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ));
+        if let Some(ix) = self.recent_games().first().copied()
+            && let Some(g) = self.games.get(ix)
+        {
+            rows.push(row(
+                self.tr("Game saves", "Oyun kayıtlarını ara"),
+                self.tr(
+                    "Manage save backups on the game's own page.",
+                    "İlerleme yedeklerini ilgili oyun sayfasından yönet.",
+                )
+                .into(),
+                style::go_button("backup-game", g.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select(super::Selection::Game(ix), cx);
+                    }))
+                    .into_any_element(),
+            ));
+        }
+        let now_card = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(style::rows_card(None, rows))
+            .child(
+                div().flex().child(
+                    style::icon_label_button(
+                        "backup-now",
+                        "hard-drive",
+                        self.tr("Back up now", "Şimdi yedekle"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.backup_now(cx))),
+                ),
+            );
+        let auto = div();
         let card = widgets::section(self.tr("Restore", "Geri yükle"));
         let restore = match self.restore_pending.clone() {
             None => card.child(

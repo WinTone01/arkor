@@ -161,7 +161,14 @@ impl Library {
                     ))),
             );
         div()
-            .child(Self::header(self.tr("Friends", "Arkadaşlar"), ""))
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(style::page_head(
+                self.tr("Friends", "Arkadaşlar"),
+                self.tr("Your Steam friends list.", "Steam arkadaş listen."),
+                None,
+            ))
             .child(card)
             .child(note)
             .child(

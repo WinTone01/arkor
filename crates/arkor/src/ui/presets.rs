@@ -3,7 +3,7 @@
 
 use gpui::{Context, Div, div, prelude::*, px};
 
-use super::style::pal;
+use super::style::{self, pal};
 use super::{Library, widgets};
 use arkor_core::profile::presets;
 
@@ -72,10 +72,7 @@ impl Library {
     pub(super) fn render_presets(&mut self, cx: &mut Context<Self>) -> Div {
         let input = self.submit_field(
             "preset-name",
-            self.tr(
-                "Name, then Enter (e.g. Old DirectX games)",
-                "Ad, sonra Enter (ör. Eski DirectX oyunları)",
-            ),
+            self.tr("New preset name", "Yeni şablon adı"),
             cx,
             |this, text, cx| {
                 let r = presets::save(text, &this.profile);
@@ -83,47 +80,70 @@ impl Library {
                 cx.notify();
             },
         );
+        let save = style::icon_label_button(
+            "preset-save",
+            "plus",
+            self.tr("Save the settings as a preset", "Ayarları şablon olarak kaydet"),
+            true,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            let text = this.field_text("preset-name", cx).unwrap_or_default();
+            if text.trim().is_empty() {
+                this.status = Some(this.tr("Type a name first", "Önce bir ad yaz").into());
+            } else {
+                let r = presets::save(text.trim(), &this.profile);
+                this.report(r);
+                if let Some((input, _)) = this.fields.inputs.get("preset-name") {
+                    input.update(cx, |i, cx| i.set_text("", cx));
+                }
+            }
+            cx.notify();
+        }));
         let mut card = widgets::section(self.tr("Presets", "Şablonlar"))
-            .child(widgets::label(self.tr(
-                "Save this game's settings (Proton, switches, frame generation, overlay, launch options…) under a name, then give them to other games in one click. What only fits this game, like its Steam settings, is not copied.",
-                "Bu oyunun ayarlarını (Proton, anahtarlar, kare üretimi, gösterge, başlatma seçenekleri…) bir adla kaydet, sonra tek tıkla başka oyunlara ver. Steam ayarları gibi yalnızca bu oyuna uyanlar kopyalanmaz.",
-            )))
-            .child(widgets::setting_row(
-                self.tr("Save as a preset", "Şablon olarak kaydet"),
-                "",
-                div().w(px(320.)).child(input),
-            ));
+            .child(input)
+            .child(div().flex().child(save))
+            .child(div().text_xs().text_color(pal::muted()).child(self.tr(
+                "Proton, switches, frame generation, the overlay and launch options are saved. What only fits this game, like its Steam settings, is not copied.",
+                "Proton, anahtarlar, kare üretimi, gösterge ve başlatma seçenekleri kaydedilir. Steam ayarları gibi yalnızca bu oyuna uyanlar kopyalanmaz.",
+            )));
         let list = presets::list();
         if list.is_empty() {
             return card;
         }
-        card = card.child(widgets::subheading(
-            self.tr("Give this game a preset", "Bu oyuna şablon ver"),
-        ));
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for (ix, (name, _)) in list.into_iter().enumerate() {
             let (n1, n2) = (name.clone(), name.clone());
-            card = card.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().text_sm().child(name))
-                    .child(
-                        widgets::chip(("preset-apply", ix), self.tr("Apply", "Uygula"), false)
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.apply_preset_here(&n1, cx)),
-                            ),
-                    )
-                    .child(
-                        widgets::chip(("preset-del", ix), self.tr("Delete", "Sil"), false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let r = presets::remove(&n2);
-                                this.report(r);
-                                cx.notify();
-                            })),
+            rows.push(widgets::divider().into_any_element());
+            rows.push(
+                style::row(
+                    name,
+                    self.tr("Saved preset", "Kayıtlı şablon"),
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                style::icon_button(("preset-del", ix), "trash", false)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let r = presets::remove(&n2);
+                                        this.report(r);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                style::go_button(("preset-apply", ix), self.tr("Apply", "Uygula"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.apply_preset_here(&n1, cx)
+                                    })),
+                            )
+                            .into_any_element(),
                     ),
+                )
+                .into_any_element(),
             );
         }
+        card = card.children(rows);
         card
     }
 

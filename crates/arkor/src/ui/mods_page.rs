@@ -69,6 +69,8 @@ pub(super) struct ModsUi {
     signing_in: bool,
     /// Arkor's mod browser, while it is open.
     pub(super) browser: Option<Browser>,
+    /// The "Find mods" page is open (the ways to add one).
+    pub(super) finding: bool,
 }
 
 /// Arkor's mod browser (`arkor-login browse`): Nexus Mods or Thunderstore in a window of
@@ -84,6 +86,37 @@ pub(super) struct Browser {
 
 impl Library {
     /// Whether Arkor has Amethyst.
+    /// Test only: the selected game linked with two sample mods (no Amethyst needed).
+    #[cfg(test)]
+    pub(super) fn mods_sample(&mut self, finding: bool) {
+        let game = self.selected_id().map(|id| id.to_string());
+        let m = |name: &str, enabled: bool| Mod {
+            name: name.into(),
+            title: name.into(),
+            enabled,
+            locked: false,
+            version: Some("1.2".into()),
+            update: !enabled,
+            url: Some("https://www.nexusmods.com/".into()),
+            needs: if enabled { vec![] } else { vec!["BepInEx".into()] },
+        };
+        self.mods.game = game;
+        self.mods.finding = finding;
+        self.mods.known = Known::Linked {
+            link: Link::default(),
+            mods: vec![m("Better HUD", true), m("Faster Travel", false)],
+            domain: Some("valheim".into()),
+            loader: Some("BepInEx"),
+            thunderstore: Some("valheim".into()),
+            through: true,
+        };
+    }
+
+    /// "Find mods" or an installer's questions is open (each with its own way back).
+    pub(super) fn mods_sub_page(&self) -> bool {
+        self.mods.finding || self.mods.asking.is_some()
+    }
+
     pub(super) fn mods_ready(&self) -> bool {
         amethyst::installed_version().is_some()
     }
@@ -691,7 +724,14 @@ impl Library {
         }
     }
 
-    fn render_nexus(&self, domain: &str, link: &Link, cx: &mut Context<Self>) -> Div {
+    /// Nexus Mods' account line, its hint, its buttons, and the "open links in Arkor" row
+    /// while that is not set.
+    fn nexus_parts(
+        &self,
+        domain: &str,
+        link: &Link,
+        cx: &mut Context<Self>,
+    ) -> (String, String, Div, Option<Div>) {
         let account = self.mods.account.clone().flatten();
         let who = match (&account, self.mods.signing_in) {
             (_, true) => self
@@ -787,7 +827,31 @@ impl Library {
                     )
             }
         };
-        let mut out = div()
+        let mut handler = None;
+        if account.is_some() && self.mods.handler == Some(false) {
+            handler = Some(widgets::setting_row(
+                self.tr("Open Nexus links in Arkor", "Nexus bağlantılarını Arkor açsın"),
+                self.tr(
+                    "Your browser then hands \"Mod Manager Download\" to Arkor instead of another mod manager.",
+                    "Tarayıcın \"Mod Manager Download\" bağlantılarını başka bir mod yöneticisi yerine Arkor'a verir.",
+                ),
+                style::button("nexus-handler", self.tr("Set", "Ayarla"), false).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        match nexus::become_handler() {
+                            Ok(()) => this.mods.handler = Some(true),
+                            Err(e) => this.status = Some(format!("{e:#}").into()),
+                        }
+                        cx.notify();
+                    }),
+                ),
+            ));
+        }
+        (who, hint.to_string(), buttons, handler)
+    }
+
+    fn render_nexus(&self, domain: &str, link: &Link, cx: &mut Context<Self>) -> Div {
+        let (who, hint, buttons, handler) = self.nexus_parts(domain, link, cx);
+        div()
             .flex()
             .flex_col()
             .gap_2()
@@ -805,26 +869,8 @@ impl Library {
                     .child(div().text_sm().text_color(pal::muted()).child(who)),
             )
             .child(widgets::label(hint))
-            .child(buttons);
-        if account.is_some() && self.mods.handler == Some(false) {
-            out = out.child(widgets::setting_row(
-                self.tr("Open Nexus links in Arkor", "Nexus bağlantılarını Arkor açsın"),
-                self.tr(
-                    "Your browser then hands \"Mod Manager Download\" to Arkor instead of another mod manager.",
-                    "Tarayıcın \"Mod Manager Download\" bağlantılarını başka bir mod yöneticisi yerine Arkor'a verir.",
-                ),
-                style::button("nexus-handler", self.tr("Set", "Ayarla"), false).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        match nexus::become_handler() {
-                            Ok(()) => this.mods.handler = Some(true),
-                            Err(e) => this.status = Some(format!("{e:#}").into()),
-                        }
-                        cx.notify();
-                    }),
-                ),
-            ));
-        }
-        out
+            .child(buttons)
+            .children(handler)
     }
 
     pub(super) fn render_mods(&mut self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1227,48 +1273,359 @@ impl Library {
                 let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
             })
         });
+        let mut facts = meta;
+        if m.locked {
+            facts.push(self.tr("kept in place", "yeri sabit").to_string());
+        }
         div()
             .flex()
             .items_center()
             .gap_3()
-            .child(toggle)
+            .py(px(12.))
+            .child(
+                div()
+                    .w(px(26.))
+                    .flex_none()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal::muted())
+                    .child(format!("{:02}", n + 1)),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
-                    .items_center()
-                    .gap_2()
+                    .flex_col()
+                    .gap(px(3.))
                     .child(
                         div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(if m.enabled { pal::text() } else { pal::muted() })
-                            .child(m.title.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(if m.enabled { pal::text() } else { pal::muted() })
+                                    .child(m.title.clone()),
+                            )
+                            .when(m.update, |d| {
+                                d.child(style::tag(self.tr("Update", "Güncelleme"), pal::accent()))
+                            })
+                            .when(!m.needs.is_empty(), |d| {
+                                d.child(style::tag(
+                                    format!("{} {}", self.tr("Needs", "Gerekli:"), m.needs.join(", ")),
+                                    pal::warning(),
+                                ))
+                            }),
                     )
-                    .when(!meta.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(pal::muted())
-                                .child(meta.join(" · ")),
-                        )
-                    })
-                    .when(m.update, |d| {
-                        d.child(style::tag(self.tr("Update", "Güncelleme"), pal::accent()))
-                    })
-                    .when(!m.needs.is_empty(), |d| {
-                        d.child(style::tag(
-                            format!("{} {}", self.tr("Needs", "Gerekli:"), m.needs.join(", ")),
-                            pal::warning(),
-                        ))
+                    .when(!facts.is_empty(), |d| {
+                        d.child(div().text_sm().text_color(pal::muted()).child(facts.join("  ·  ")))
                     }),
             )
             .children(page)
             .child(shift(true, cx))
             .child(shift(false, cx))
             .child(remove)
+            .child(toggle)
+    }
+
+    /// Settings › Mods: the mods of this game as rows, as in the design; "Add a mod" opens
+    /// the ways to find one; an installer's questions take the page while they are asked.
+    pub(super) fn render_mods_page(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(id) = self.selected_id() else {
+            return div();
+        };
+        if self.mods.game.as_deref() != Some(id.to_string().as_str()) {
+            self.mods.asking = None;
+            self.mods.removing = None;
+            self.mods.finding = false;
+            self.mods_load(cx);
+        }
+        let game = self
+            .selected_game()
+            .map(|g| g.name.to_string())
+            .unwrap_or_default();
+        let page = div().flex().flex_col().gap(px(24.));
+        let back = |this: &Self, cx: &mut Context<Self>| {
+            div().flex().child(
+                style::back_link("mods-back", this.tr("Mods", "Modlar")).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.mods.finding = false;
+                        this.mods.asking = None;
+                        cx.notify();
+                    },
+                )),
+            )
+        };
+        if let Some(asking) = self.mods.asking.clone() {
+            return page
+                .child(back(self, cx))
+                .child(style::page_head(
+                    self.tr("Install a mod", "Mod kur"),
+                    format!("{game}  ·  Amethyst Mod Manager"),
+                    None,
+                ))
+                .child(
+                    style::card()
+                        .px(px(24.))
+                        .py(px(20.))
+                        .child(self.render_mods_question(asking, cx)),
+                );
+        }
+        let running = self.mods_running(&id);
+        let known = self.mods.known.clone();
+        if self.mods.finding
+            && let Known::Linked { link, domain, loader, .. } = &known
+        {
+            return page
+                .child(back(self, cx))
+                .child(style::page_head(
+                    self.tr("Find mods", "Mod bul"),
+                    if link.game.is_empty() { game.clone() } else { format!("{game}  ·  {}", link.game) },
+                    None,
+                ))
+                .child(self.render_mods_find(link.clone(), domain.clone(), *loader, cx))
+                .child(
+                    div().flex().child(
+                        style::icon_label_button(
+                            "mods-find-cancel",
+                            "arrow-left",
+                            self.tr("Cancel", "Vazgeç"),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mods.finding = false;
+                            cx.notify();
+                        })),
+                    ),
+                );
+        }
+        let linked = matches!(known, Known::Linked { .. });
+        let head = style::page_head(
+            self.tr("Mods", "Modlar"),
+            self.tr(
+                "Mods higher in the list win. Make changes while the game is closed.",
+                "Yüksek öncelikli modlar üstte yer alır. Oyun kapalıyken değişiklik yap.",
+            ),
+            (linked && !running).then(|| {
+                style::icon_label_button("mods-find", "plus", self.tr("Add a mod", "Mod ekle"), true)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.mods.finding = true;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            }),
+        );
+        let page = page.child(head);
+        let Known::Linked { link, mods, loader, through, .. } = known else {
+            // Not set up yet (or being read): what the card always said.
+            let body = match self.mods.known.clone() {
+                Known::Unlinked { fits, place } => self.render_mods_unlinked(fits, place, cx),
+                Known::Failed(e) => div().flex().flex_col().gap_3().child(widgets::label(e)).child(
+                    div().flex().child(
+                        style::button("mods-retry", self.tr("Try again", "Tekrar dene"), false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.mods_load(cx);
+                                cx.notify();
+                            })),
+                    ),
+                ),
+                _ => div().child(widgets::label(self.tr(
+                    "Asking Amethyst Mod Manager…",
+                    "Amethyst Mod Manager'a soruluyor…",
+                ))),
+            };
+            return page.child(style::card().px(px(24.)).py(px(20.)).child(body));
+        };
+        let mut page = page;
+        if let Some(loader) = loader {
+            page = page.child(self.render_loader_warning(loader, cx));
+        }
+        let on = link.while_playing;
+        let can_flip = through && !running && self.mods.busy.is_none();
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            style::row(
+                self.tr("Mods only while playing", "Modlar yalnızca oyun açıkken"),
+                self.while_playing_text(through),
+                Some(
+                    widgets::switch(on)
+                        .id("mods-while-playing")
+                        .when(!can_flip, |s| s.opacity(0.5))
+                        .when(can_flip, |s| {
+                            s.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                this.mods_while_playing(!on, cx);
+                                cx.notify();
+                            }))
+                        })
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        let locked = running || self.mods.busy.is_some();
+        if mods.is_empty() {
+            rows.push(
+                style::row(
+                    self.tr("No mods yet", "Henüz mod yok"),
+                    self.tr(
+                        "Add one from a downloaded archive (zip, 7z, rar), Nexus Mods or Amethyst's window.",
+                        "İndirilmiş bir arşivden (zip, 7z, rar), Nexus Mods'tan ya da Amethyst'in penceresinden ekleyebilirsin.",
+                    ),
+                    None,
+                )
+                .into_any_element(),
+            );
+        }
+        let last = mods.len().saturating_sub(1);
+        for (n, m) in mods.into_iter().enumerate() {
+            rows.push(self.render_mod_row(n, last, m, &link, locked, cx).into_any_element());
+        }
+        rows.push(
+            style::row(
+                self.tr("Manage mods", "Modları yönet"),
+                self.tr(
+                    "Profiles, collections and the rest, in Amethyst's own window.",
+                    "Profiller, koleksiyonlar ve diğerleri, Amethyst'in kendi penceresinde.",
+                ),
+                Some(
+                    style::go_button("mods-window", self.tr("Edit", "Düzenle"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Err(e) = amethyst::open_window() {
+                                this.status = Some(format!("{e:#}").into());
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        if let Some(doing) = self.mods.busy {
+            page = page.child(widgets::label(doing));
+        }
+        if running {
+            page = page.child(widgets::label(self.tr(
+                "The game is running: its mods can be changed once it ends.",
+                "Oyun çalışıyor: modları oyun kapanınca değiştirilebilir.",
+            )));
+        }
+        page.child(style::rows_card(None, rows)).child(style::note(
+            self.tr("If the game will not start", "Oyun açılmıyorsa"),
+            self.tr(
+                "Switch the mods off for a while and try the game again.",
+                "Modları geçici olarak kapat ve oyunu yeniden dene.",
+            ),
+        ))
+    }
+
+    /// "Find mods": from a file, Nexus Mods, Thunderstore, Amethyst, and what they need.
+    fn render_mods_find(
+        &self,
+        link: Link,
+        domain: Option<String>,
+        loader: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        let add_link = link.clone();
+        rows.push(
+            style::row(
+                self.tr("Install from a file", "Dosyadan kur"),
+                self.tr(
+                    "Choose a mod archive on your computer (zip, 7z, rar).",
+                    "Bilgisayarında bulunan mod arşivini seç (zip, 7z, rar).",
+                ),
+                Some(
+                    style::go_button("mods-add", self.tr("Choose archive", "Arşiv seç"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mods.finding = false;
+                            this.mods_pick_archive(add_link.clone(), cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        let mut extra = None;
+        if let Some(domain) = domain {
+            let (who, hint, buttons, handler) = self.nexus_parts(&domain, &link, cx);
+            rows.push(
+                style::row(
+                    format!("Nexus Mods  ·  {who}"),
+                    hint,
+                    Some(buttons.flex_nowrap().into_any_element()),
+                )
+                .into_any_element(),
+            );
+            extra = handler.map(|h| style::card().px(px(24.)).py(px(16.)).child(h));
+        }
+        if let Some(b) = self.mods_thunderstore_button(cx) {
+            rows.push(
+                style::row(
+                    "Thunderstore",
+                    self.tr(
+                        "Mods for this game, in Arkor's browser.",
+                        "Bu oyunun modları, Arkor'un tarayıcısında.",
+                    ),
+                    Some(b.into_any_element()),
+                )
+                .into_any_element(),
+            );
+        }
+        rows.push(
+            style::row(
+                self.tr("Mod manager", "Mod yöneticisi"),
+                self.tr(
+                    "Check the game Amethyst matched it with.",
+                    "Amethyst ile eşleşen oyunu kontrol et.",
+                ),
+                Some(
+                    style::tag(
+                        if link.game.is_empty() {
+                            self.tr("Linked", "Bağlı").to_string()
+                        } else {
+                            link.game.clone()
+                        },
+                        pal::accent(),
+                    )
+                    .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        rows.push(
+            style::row(
+                self.tr("Needed parts", "Gerekli bileşenler"),
+                self.tr(
+                    "The mod loader for games that need one.",
+                    "Desteklenen oyunlarda mod yükleyicisini kontrol et.",
+                ),
+                Some(match loader {
+                    Some(l) => style::go_button(
+                        "mods-loader-get",
+                        match self.global.language {
+                            arkor_core::Language::Tr => format!("{l} kur"),
+                            _ => format!("Install {l}"),
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.mods_get_loader(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                    None => style::tag(self.tr("Ready", "Hazır"), pal::accent()).into_any_element(),
+                }),
+            )
+            .into_any_element(),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(style::rows_card(None, rows))
+            .children(extra)
     }
 
     /// An installer's questions: FOMOD steps with their groups and options; for other

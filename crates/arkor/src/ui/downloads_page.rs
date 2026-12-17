@@ -30,7 +30,18 @@ pub(super) enum Kind {
     Bundle(Bundle),
 }
 
-/// Filter chips at the top of the page.
+/// The tabs of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum DlTab {
+    #[default]
+    Downloads,
+    Queue,
+    Updates,
+    Tools,
+    Storage,
+}
+
+/// What kind of downloaded tool the Tools tab lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Filter {
     #[default]
@@ -143,6 +154,8 @@ fn remove_dir(dir: &Path) -> anyhow::Result<()> {
 
 #[derive(Default)]
 pub(super) struct DownloadsState {
+    /// The tab shown (the pills at the top).
+    pub(super) tab: DlTab,
     filter: Filter,
     /// Bumped after each change so the list is read again.
     generation: u64,
@@ -212,6 +225,7 @@ pub(super) fn progress_bar(fraction: Option<f32>) -> Div {
 impl Library {
     /// Opens Downloads on its System tools section (from the System page).
     pub(super) fn downloads_show_tools(&mut self) {
+        self.downloads.tab = DlTab::Tools;
         self.downloads.filter = Filter::Tools;
     }
 
@@ -470,117 +484,144 @@ impl Library {
     fn updates_card(&mut self, cx: &mut Context<Self>) -> Div {
         let st = &self.downloads;
         let shown: Vec<Update> = st.updates.clone();
+        let checking = st.checking;
         let waiting = shown.iter().filter(|u| !downloads::pending(&u.key)).count();
-        let (icon, color, title) = if st.checking {
-            (
-                "refresh-cw",
-                pal::muted(),
-                self.tr("Looking for updates…", "Güncellemeler aranıyor…")
-                    .to_string(),
-            )
-        } else if !shown.is_empty() {
-            let n = shown.len();
-            (
-                "sparkles",
-                pal::accent_light(),
-                match (n, self.global.language == super::Language::Tr) {
-                    (_, true) => format!("{n} güncelleme var"),
-                    (1, false) => "1 update available".to_string(),
-                    (_, false) => format!("{n} updates available"),
-                },
-            )
+        let app_new = self.app_update.available.as_ref().map(|r| r.version.clone());
+        let found = shown.len() + usize::from(app_new.is_some());
+        let tr = self.global.language == super::Language::Tr;
+        let title = if checking || self.app_update.checking {
+            self.tr("Looking for updates…", "Güncellemeler aranıyor…").to_string()
+        } else if found > 0 {
+            match (found, tr) {
+                (n, true) => format!("{n} güncelleme bulundu"),
+                (1, false) => "1 update found".to_string(),
+                (n, false) => format!("{n} updates found"),
+            }
         } else if st.checked {
-            (
-                "circle-check",
-                pal::success(),
-                self.tr("Everything is up to date", "Her şey güncel")
-                    .to_string(),
-            )
+            self.tr("Everything is up to date", "Her şey güncel").to_string()
         } else {
-            (
-                "refresh-cw",
-                pal::muted(),
-                self.tr("Updates", "Güncellemeler").to_string(),
-            )
+            self.tr("Updates", "Güncellemeler").to_string()
         };
-        let mut head = div()
-            .p_4()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(if st.checking {
-                super::loader::spinner(22., self.global.appearance.reduce_motion)
-            } else {
-                style::icon(icon, 18., color).into_any_element()
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(title),
-            );
-        if waiting > 0 {
-            head = head.child(
-                style::button(
-                    "updates-all",
-                    self.tr("Update all", "Tümünü güncelle"),
-                    true,
-                )
-                .child(style::icon("download", 13., pal::on_accent()))
-                .on_click(cx.listener(|this, _, _, cx| this.downloads_update_all(cx))),
-            );
-        }
-        if !st.checking {
-            head = head.child(
-                style::button(
-                    "updates-check",
-                    self.tr("Check now", "Şimdi denetle"),
-                    false,
-                )
-                .child(style::icon("refresh-cw", 13., pal::muted()))
-                .on_click(cx.listener(|this, _, _, cx| this.check_tool_updates(cx))),
-            );
-        }
-        let mut card = style::card()
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .child(head);
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        // Arkor itself: its card is in Settings → General.
+        rows.push(
+            style::row(
+                "Arkor",
+                match &app_new {
+                    Some(v) => format!("{} {v}", self.tr("New version:", "Yeni sürüm:")),
+                    None => format!(
+                        "{} {}",
+                        self.tr("Version", "Sürüm"),
+                        arkor_launch::self_update::current_version()
+                    ),
+                },
+                Some(
+                    style::go_button("upd-arkor", self.tr("Review", "İncele"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("settings#general"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
         for (ix, u) in shown.into_iter().enumerate() {
             let busy = downloads::pending(&u.key);
             let key = u.key.clone();
-            card = card.child(
-                div()
-                    .px_4()
-                    .py_2p5()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .border_t_1()
-                    .border_color(pal::glass_spec().border)
-                    .child(div().flex_1().min_w_0().truncate().child(u.label))
+            rows.push(
+                style::row(
+                    u.label,
                     // Games have no version numbers worth showing.
-                    .children((!u.latest.is_empty()).then(|| {
-                        div()
-                            .text_sm()
-                            .text_color(pal::muted())
-                            .child(format!("{} → {}", u.installed, u.latest))
-                    }))
-                    .child(if busy {
-                        div()
-                            .w(px(110.))
-                            .child(widgets::label(self.tr("In queue", "Sırada")))
+                    if u.latest.is_empty() {
+                        String::new()
                     } else {
-                        div().child(
-                            style::button(("update-one", ix), self.tr("Update", "Güncelle"), false)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.enqueue_download(&key, cx)
-                                })),
-                        )
+                        format!("{} → {}", u.installed, u.latest)
+                    },
+                    Some(if busy {
+                        style::tag(self.tr("In queue", "Sırada"), pal::muted()).into_any_element()
+                    } else {
+                        style::go_button(("update-one", ix), self.tr("Update", "Güncelle"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.enqueue_download(&key, cx)))
+                            .into_any_element()
                     }),
+                )
+                .into_any_element(),
             );
         }
-        card
+        rows.push(
+            style::row(
+                self.tr("Game tools", "Oyun araçları"),
+                self.tr("Check the Proton versions.", "Proton sürümlerini kontrol et."),
+                Some(
+                    style::go_button("upd-protons", self.tr("Versions", "Sürümler"))
+                        .on_click(cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Protons, cx)))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        let auto = self.global.update_interval() != arkor_core::profile::UpdateInterval::Never;
+        rows.push(
+            style::row(
+                self.tr("Check automatically", "Otomatik denetle"),
+                self.tr(
+                    "Look for updates when Arkor opens (how often: Settings → General).",
+                    "Arkor açıldığında güncellemeleri ara (ne sıklıkla: Ayarlar → Genel).",
+                ),
+                Some(
+                    div()
+                        .id("upd-auto")
+                        .cursor_pointer()
+                        .child(widgets::switch(auto))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.global.no_auto_updates = false;
+                            this.global.update_interval = if auto {
+                                arkor_core::profile::UpdateInterval::Never
+                            } else {
+                                arkor_core::profile::UpdateInterval::Daily
+                            };
+                            let r = this.global.save();
+                            this.report(r);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        let mut buttons = div().flex().gap_2();
+        if !checking {
+            buttons = buttons.child(
+                style::icon_label_button(
+                    "updates-check",
+                    "refresh-cw",
+                    self.tr("Check now", "Şimdi kontrol et"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.check_tool_updates(cx);
+                    this.check_app_update(true, cx);
+                })),
+            );
+        }
+        if waiting > 0 {
+            buttons = buttons.child(
+                style::icon_label_button(
+                    "updates-all",
+                    "download",
+                    self.tr("Update all", "Tümünü güncelle"),
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.downloads_update_all(cx))),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(style::rows_card(Some(title.into()), rows))
+            .child(buttons)
     }
 
     /// Installed things as one framed list with a divider between rows.
@@ -701,122 +742,144 @@ impl Library {
 
     pub(super) fn render_downloads(&mut self, cx: &mut Context<Self>) -> Div {
         let _ = self.downloads.generation;
-        let section = |text: &'static str| {
-            div()
-                .text_xs()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(pal::faint())
-                .child(text)
-        };
         let mut rows = self.proton_rows();
         rows.extend(self.tool_rows());
-        let count = |f: Filter| {
-            rows.iter()
-                .filter(|r| f == Filter::All || r.filter == f)
-                .count()
-        };
         let active = progress::list();
-
-        // Left menu, like a store's download page: an overview and one entry per kind.
-        let filters = [
-            Filter::All,
-            Filter::Proton,
-            Filter::Layers,
-            Filter::Mods,
-            Filter::Tools,
-        ];
-        let mut entries = vec![
-            style::NavEntry::new("layout-dashboard", self.tr("Downloads", "İndirmeler")),
-            style::NavEntry::new("wine", "Proton"),
-            style::NavEntry::new("layers", self.tr("Vulkan layers", "Vulkan katmanları")),
-            style::NavEntry::new("puzzle", self.tr("Game mods", "Oyun modları")),
-            style::NavEntry::new("toolbox", self.tr("System tools", "Sistem araçları")),
-        ];
-        entries[0].badge = Some(active.len().to_string()).filter(|n| n != "0");
-        for (i, f) in filters.iter().enumerate().skip(1).take(3) {
-            entries[i].badge = Some(count(*f).to_string());
-        }
-        let current = self.downloads.filter;
-        let nav = style::side_nav(
-            "downloads-nav",
-            entries,
-            filters.iter().position(|f| *f == current),
-            cx,
-            move |this, i, cx| {
-                this.downloads.filter = filters[i];
-                cx.notify();
-            },
-        );
-
-        if current == Filter::Tools {
-            let tools = self.render_system_tools(cx);
-            return div()
-                .child(Self::header(
-                    self.tr("Downloads", "İndirmeler"),
-                    self.tr(
-                        "Optional programs Arkor works with, from your distribution's packages.",
-                        "Arkor'un birlikte çalıştığı, dağıtımının paketlerinden gelen isteğe bağlı programlar.",
-                    ),
-                ))
-                .child(style::with_side_nav(nav, tools));
-        }
-        let mut content = div().flex().flex_col().gap_4();
-        if current == Filter::All {
-            content = content
-                .child(self.downloads_overview(cx))
-                .child(self.updates_card(cx));
-            let protons = tools::installed_protons().len();
-            content = content.child(self.render_required(protons, cx));
-            return div()
-                .child(Self::header(
-                    self.tr("Downloads", "İndirmeler"),
-                    self.tr(
-                        "Games, tools and updates in one place.",
-                        "Oyunlar, araçlar ve güncellemeler tek yerde.",
-                    ),
-                ))
-                .child(style::with_side_nav(nav, content));
-        }
-        let shown: Vec<Row> = rows
+        let waiting = downloads::items()
             .into_iter()
-            .filter(|r| current == Filter::All || r.filter == current)
-            .collect();
-        content = content.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section(self.tr("INSTALLED", "KURULU")))
-                .child(widgets::label(format!(
-                    "{} {}",
-                    shown.len(),
-                    if shown.len() == 1 {
-                        self.tr("item", "öğe")
-                    } else {
-                        self.tr("items", "öğe")
-                    }
-                ))),
-        );
-        if shown.is_empty() {
-            content = content.child(
-                style::card().p_6().flex().flex_col().items_center().gap_2().child(style::icon("hard-drive-download", 28., pal::faint())).child(widgets::label(self.tr(
-                    "Nothing here yet. Proton builds and the tools you download from a game's page (e.g. OptiScaler, MAKO) appear here.",
-                    "Henüz bir şey yok. Proton derlemeleri ve bir oyunun sayfasından indirdiğin araçlar (ör. OptiScaler, MAKO) burada görünür.",
-                ))),
-            );
-        } else {
-            content = content.child(self.installed_list(shown, cx));
-        }
-
-        div()
-            .child(Self::header(
+            .filter(|i| !progress::running(&i.key))
+            .count();
+        let tab = self.downloads.tab;
+        let tabs: [(DlTab, &'static str, Option<usize>); 5] = [
+            (
+                DlTab::Downloads,
                 self.tr("Downloads", "İndirmeler"),
+                Some(active.len()).filter(|n| *n > 0),
+            ),
+            (DlTab::Queue, self.tr("Queue", "Sıra"), Some(waiting).filter(|n| *n > 0)),
+            (
+                DlTab::Updates,
+                self.tr("Updates", "Güncellemeler"),
+                Some(self.downloads.updates.len()).filter(|n| *n > 0),
+            ),
+            (DlTab::Tools, self.tr("Tools", "Araçlar"), None),
+            (DlTab::Storage, self.tr("Storage", "Depolama"), None),
+        ];
+        let mut pills = div().flex().flex_wrap().gap(px(8.));
+        for (ix, (t, label, count)) in tabs.into_iter().enumerate() {
+            let on = t == tab;
+            pills = pills.child(
+                style::pill(("dl-tab", ix), on)
+                    .child(label)
+                    .children(count.map(|n| {
+                        div()
+                            .px(px(6.))
+                            .rounded_full()
+                            .text_xs()
+                            .bg(if on { pal::bg().opacity(0.25) } else { pal::accent().opacity(0.15) })
+                            .child(n.to_string())
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.downloads.tab = t;
+                        cx.notify();
+                    })),
+            );
+        }
+        let head = style::page_head(
+            self.tr("Downloads", "İndirmeler"),
+            self.tr(
+                "Games, tools and updates in one place.",
+                "Oyunlar, araçlar ve güncellemeler tek yerde.",
+            ),
+            None,
+        );
+        let body = match tab {
+            DlTab::Downloads => self.downloads_overview(cx).child(
+                div().flex().child(
+                    style::icon_label_button(
+                        "dl-location",
+                        "hard-drive",
+                        self.tr("Download location and disk space", "İndirme konumu ve disk alanı"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.downloads.tab = DlTab::Storage;
+                        cx.notify();
+                    })),
+                ),
+            ),
+            DlTab::Queue => self.downloads_queue_tab(cx),
+            DlTab::Updates => {
+                let protons = tools::installed_protons().len();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.))
+                    .child(self.updates_card(cx))
+                    .child(self.render_required(protons, cx))
+            }
+            DlTab::Tools => self.downloads_tools_tab(rows, cx),
+            DlTab::Storage => self.render_storage(cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(head)
+            .child(pills)
+            .child(body)
+    }
+
+    /// Everything Arkor downloaded, by kind, and the optional system programs.
+    fn downloads_tools_tab(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) -> Div {
+        let count = |f: Filter| rows.iter().filter(|r| r.filter == f).count();
+        let current = match self.downloads.filter {
+            Filter::All => Filter::Proton,
+            f => f,
+        };
+        let kinds: [(Filter, &'static str, Option<usize>); 4] = [
+            (Filter::Proton, "Proton", Some(count(Filter::Proton))),
+            (
+                Filter::Layers,
+                self.tr("Vulkan layers", "Vulkan katmanları"),
+                Some(count(Filter::Layers)),
+            ),
+            (Filter::Mods, self.tr("Game mods", "Oyun modları"), Some(count(Filter::Mods))),
+            (Filter::Tools, self.tr("System tools", "Sistem araçları"), None),
+        ];
+        let mut chips = div().flex().flex_wrap().gap(px(8.));
+        for (ix, (f, label, n)) in kinds.into_iter().enumerate() {
+            let text = match n {
+                Some(n) => format!("{label} · {n}"),
+                None => label.to_string(),
+            };
+            chips = chips.child(widgets::chip(("dl-kind", ix), text, f == current).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.downloads.filter = f;
+                    cx.notify();
+                }),
+            ));
+        }
+        let mut out = div().flex().flex_col().gap(px(16.)).child(chips);
+        if current == Filter::Tools {
+            return out.child(self.render_system_tools(cx));
+        }
+        let shown: Vec<Row> = rows.into_iter().filter(|r| r.filter == current).collect();
+        out = out.child(widgets::label(self.tr(
+            "Removing a tool does not change games it was installed into.",
+            "Bir aracı silmek, kurulduğu oyunları değiştirmez.",
+        )));
+        if shown.is_empty() {
+            out.child(style::note(
+                self.tr("Nothing here yet", "Henüz bir şey yok"),
                 self.tr(
-                    "What Arkor is downloading, what games need, and everything it has downloaded. Removing a tool does not change games it was installed into.",
-                    "Arkor'un indirdikleri, oyunların ihtiyaç duydukları ve indirilmiş her şey. Bir aracı silmek, kurulduğu oyunları değiştirmez.",
+                    "Proton builds and the tools you download from a game's page (e.g. OptiScaler, MAKO) appear here.",
+                    "Proton derlemeleri ve bir oyunun sayfasından indirdiğin araçlar (ör. OptiScaler, MAKO) burada görünür.",
                 ),
             ))
-            .child(style::with_side_nav(nav, content))
+        } else {
+            out.child(self.installed_list(shown, cx))
+        }
     }
 }
 

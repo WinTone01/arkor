@@ -173,7 +173,10 @@ impl Library {
             Nav::Shops => Selection::Shops,
             Nav::Protons => Selection::Protons,
             Nav::Emulators => Selection::Emulators,
-            Nav::Stats => Selection::Stats,
+            Nav::Stats => {
+                self.stats_ui.journal = false;
+                Selection::Stats
+            }
             Nav::Bench => Selection::Bench,
             Nav::Downloads => Selection::Downloads,
             Nav::System => Selection::System,
@@ -236,11 +239,11 @@ impl Library {
             Nav::Library => self.tr("My games", "Oyunlarım"),
             Nav::Add => self.tr("Add game", "Oyun ekle"),
             Nav::Shops => self.tr("Store accounts", "Mağaza hesapları"),
-            Nav::Protons => self.tr("Compatibility tools", "Uyumluluk araçları"),
+            Nav::Protons => self.tr("Compatibility versions", "Uyumluluk sürümleri"),
             Nav::Emulators => self.tr("Retro console games", "Eski konsol oyunları"),
-            Nav::Stats => self.tr("Play time", "Oyun süreleri"),
+            Nav::Stats => self.tr("Play history", "Oyun geçmişi"),
             Nav::Overlay => self.tr("In-game overlays", "Oyun içi göstergeler"),
-            Nav::Bench => self.tr("Performance test", "Performans testi"),
+            Nav::Bench => self.tr("Performance measurements", "Performans ölçümü"),
             Nav::Downloads => self.tr("Downloads", "İndirmeler"),
             Nav::System => self.tr("My computer", "Bilgisayarım"),
             Nav::Settings => self.tr("Settings", "Ayarlar"),
@@ -715,38 +718,51 @@ impl Library {
                 .get(ix)
                 .map(|g| g.name.clone().into())
                 .unwrap_or_default();
+            // On the game's page its own Play is in the banner; in its settings, Play here.
+            let on_page = !self.game_ui.hub
+                && !self.game_ui.settings
+                && self.game_tab == super::features::GameTab::Overview
+                && self.feature_query.trim().is_empty();
+            // In its settings: "← <game> › Game settings", back to the game's page.
+            let (back_label, here): (SharedString, SharedString) = if on_page {
+                (self.nav_title(Nav::Library).into(), name)
+            } else {
+                (name, self.tr("Game settings", "Oyun ayarları").into())
+            };
             let crumbs = div()
                 .flex()
                 .items_center()
                 .gap(px(12.))
                 .text_size(px(15.))
+                .min_w_0()
                 .child(
                     div()
                         .id("crumb-back")
                         .flex()
                         .items_center()
                         .gap(px(12.))
+                        .min_w_0()
                         .cursor_pointer()
                         .font_weight(FontWeight::SEMIBOLD)
                         .hover(|s| s.text_color(pal::accent_light()))
                         .child(style::icon("arrow-left", 17., pal::text()))
-                        .child(self.nav_title(Nav::Library))
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Nav::Library, cx))),
+                        .child(div().truncate().child(back_label))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if on_page {
+                                this.go(Nav::Library, cx)
+                            } else {
+                                this.open_game_hub(false, cx)
+                            }
+                        })),
                 )
                 .child(style::icon("chevron-right", 15., pal::muted()))
                 .child(
                     div()
-                        .min_w_0()
-                        .truncate()
+                        .flex_none()
                         .text_color(pal::muted())
-                        .child(name),
+                        .child(here),
                 );
             let search = self.settings_search_box(window, cx);
-            // On the game's page its own Play is in the banner; in its settings, Play here.
-            let on_page = !self.game_ui.hub
-                && !self.game_ui.settings
-                && self.game_tab == super::features::GameTab::Overview
-                && self.feature_query.trim().is_empty();
             let action = (!on_page).then(|| {
                 let running = self
                     .selected_id()
@@ -960,6 +976,9 @@ impl Render for Library {
         self.apply_theme(window, cx);
         self.watch_progress(cx);
         self.keep_moving(window, cx);
+        if std::mem::take(&mut self.palette_pending) {
+            self.open_palette(window, cx);
+        }
         let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
         // After a page or mode change a focused field may no longer be drawn; keys would
         // then reach nothing, so focus goes back to the window.

@@ -203,6 +203,12 @@ impl Library {
     fn edit_hud_quiet(&mut self, f: impl FnOnce(&mut HudSettings)) {
         match self.selection {
             Some(super::Selection::Global) => f(&mut self.global.mangohud.settings),
+            // "Use the general settings": the shared layout is what is edited.
+            Some(super::Selection::Game(_))
+                if self.profile.mangohud.mode == arkor_core::profile::HudMode::Global =>
+            {
+                f(&mut self.global.mangohud.settings)
+            }
             Some(super::Selection::Game(_)) => {
                 let global = &self.global.mangohud.settings;
                 f(self
@@ -216,15 +222,23 @@ impl Library {
         self.save();
     }
 
-    pub(super) fn render_hud_editor(&mut self, hud: &HudSettings, cx: &mut Context<Self>) -> Div {
+    /// The overlay editor: the parts as pills; on Layout, a preview (over `backdrop`, the
+    /// game's picture when there is one) beside the place picker, then `extra`.
+    pub(super) fn render_hud_editor(
+        &mut self,
+        hud: &HudSettings,
+        backdrop: Option<std::path::PathBuf>,
+        extra: Option<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         use super::style;
         let tabs = [
-            ("layout-template", self.tr("Layout", "Yerleşim")),
-            ("list-checks", self.tr("Metrics", "Göstergeler")),
-            ("palette", self.tr("Look", "Görünüm")),
-            ("timer", self.tr("FPS & sync", "FPS ve senkron")),
-            ("file-chart-column", self.tr("Logging", "Kayıt")),
-            ("sliders-horizontal", self.tr("Advanced", "Gelişmiş")),
+            self.tr("Layout", "Yerleşim"),
+            self.tr("Metrics", "Veriler"),
+            self.tr("Look", "Görünüm"),
+            self.tr("Frame limit", "Kare sınırı"),
+            self.tr("Logging", "Kayıt"),
+            self.tr("Advanced", "Gelişmiş"),
         ];
         let tab = self.hud_tab;
         let body = match tab {
@@ -270,29 +284,48 @@ impl Library {
                             Orientation::Horizontal => self.t().horizontal,
                         }
                     )),
+            )
+            .child(
+                div().flex().child(
+                    style::icon_label_button(
+                        "hud-look",
+                        "sliders-horizontal",
+                        self.tr("Size and colours", "Boyut ve renkler"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.hud_tab = HudTab::Look;
+                        cx.notify();
+                    })),
+                ),
             );
+        let mut pills = div().flex().flex_wrap().gap(px(8.));
+        for (i, name) in tabs.into_iter().enumerate() {
+            pills = pills.child(
+                style::pill(("hud-tab", i), i == tab as usize)
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.hud_tab = HudTab::ALL[i];
+                        cx.notify();
+                    })),
+            );
+        }
         div()
             .flex()
             .flex_col()
             .gap(px(20.))
-            .child(style::tab_strip(
-                "hud-tab",
-                &tabs,
-                tab as usize,
-                cx,
-                |this, i, cx| {
-                    this.hud_tab = HudTab::ALL[i];
-                    cx.notify();
-                },
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(18.))
-                    .child(self.preview(hud))
-                    .child(place),
-            )
+            .child(pills)
+            .when(tab == HudTab::Layout, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(18.))
+                        .child(self.preview(hud, backdrop))
+                        .child(place),
+                )
+                .children(extra)
+            })
             .child(body)
     }
 
@@ -746,6 +779,11 @@ impl Library {
     fn current_hud(&self) -> Option<&HudSettings> {
         match self.selection {
             Some(super::Selection::Global) => Some(&self.global.mangohud.settings),
+            Some(super::Selection::Game(_))
+                if self.profile.mangohud.mode == arkor_core::profile::HudMode::Global =>
+            {
+                Some(&self.global.mangohud.settings)
+            }
             Some(super::Selection::Game(_)) => self.profile.mangohud.settings.as_ref(),
             _ => None,
         }
@@ -1160,7 +1198,7 @@ impl Library {
 
     /// A scaled-down mock of the game screen with the HUD where MangoHud will draw it.
     /// Values are placeholders; the point is position, orientation, size, colours and content.
-    fn preview(&self, hud: &HudSettings) -> Div {
+    fn preview(&self, hud: &HudSettings, backdrop: Option<std::path::PathBuf>) -> Div {
         let has = |m: Metric| hud.metrics.contains(&m);
         let color = |key: &str, default: u32| hud.get(key).and_then(hex).unwrap_or(default);
         let scale = hud.font_size as f32 * 0.42;
@@ -1270,6 +1308,7 @@ impl Library {
                 div()
                     .flex()
                     .flex_col()
+                    .relative()
                     .w(px(448.))
                     .h(px(252.))
                     .p(px(10.))
@@ -1290,6 +1329,14 @@ impl Library {
                         1 => d.items_center(),
                         _ => d.items_end(),
                     })
+                    .children(backdrop.map(|path| {
+                        gpui::img(path)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover)
+                    }))
                     .child(hud_box),
             )
     }

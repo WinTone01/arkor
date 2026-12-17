@@ -23,6 +23,10 @@ pub(super) struct GameUi {
     pub(super) from_page: bool,
     /// The category open in the current area (a key of `features::GROUPS`).
     pub(super) group: Option<&'static str>,
+    /// One setting's own page (a `features::FEATURES` id).
+    pub(super) feature: Option<&'static str>,
+    /// "Which settings can I see?" was pressed on an area's page.
+    pub(super) show_all: bool,
     confirm_delete: bool,
     delete_prefix: bool,
     /// "Remove from library" for the picked games was pressed once.
@@ -353,9 +357,9 @@ impl Library {
         }
     }
 
-    pub(super) fn render_details_card(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let entry = self.entry().cloned()?;
-        let name = self.field(
+    /// The game's name as a field (saved on Enter or when it loses focus).
+    pub(super) fn game_name_field(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.field(
             "game-name",
             |this| this.entry().map(|g| g.name.clone()).unwrap_or_default(),
             "",
@@ -375,8 +379,13 @@ impl Library {
                     }
                 }
             },
-        );
-        let category = self.field(
+        )
+        .into_any_element()
+    }
+
+    /// The game's category as a field.
+    pub(super) fn game_category_field(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.field(
             "game-category",
             |this| {
                 this.entry()
@@ -390,7 +399,14 @@ impl Library {
                 this.edit_entry(|g| g.category = value);
                 this.apply_filter();
             },
-        );
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn render_details_card(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let entry = self.entry().cloned()?;
+        let name = self.game_name_field(cx);
+        let category = self.game_category_field(cx);
         let card = widgets::section(self.tr("Name, category and cover", "Ad, kategori ve kapak"))
             .child(widgets::setting_row(
                 self.tr("Name", "Ad"),
@@ -576,86 +592,111 @@ impl Library {
         Some(card)
     }
 
-    /// MangoHud for this game: global, its own layout (with the editor) or off.
+    /// MangoHud for this game: the editor of the layout it uses, then whether it shows and
+    /// whether that layout is the shared one or this game's own.
     pub(super) fn render_mangohud_card(&mut self, cx: &mut Context<Self>) -> Div {
-        let t = self.t();
-        // MangoHud mode.
+        use super::style;
         let mode = self.profile.mangohud.mode;
         let global_on = self.global.mangohud.enabled;
-        let card = |ix: usize,
-                    m: HudMode,
-                    icon: &'static str,
-                    title: &'static str,
-                    hint: &'static str,
-                    cx: &mut Context<Self>| {
-            widgets::choice_card(("hud-mode", ix), icon, title, hint, mode == m)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_hud_mode(m, cx)))
+        let shown = match mode {
+            HudMode::Off => false,
+            HudMode::Global => global_on,
+            HudMode::Custom => true,
         };
-        let mut hud_card = widgets::section("MangoHud").child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(card(
-                    0,
-                    HudMode::Global,
-                    "copy",
-                    t.mode_global,
-                    if global_on {
-                        t.mode_global_on_note
-                    } else {
-                        t.mode_global_off_note
-                    },
-                    cx,
-                ))
-                .child(card(
-                    1,
-                    HudMode::Custom,
-                    "pencil",
-                    t.mode_custom,
-                    t.mode_custom_note,
-                    cx,
-                ))
-                .child(card(
-                    2,
-                    HudMode::Off,
-                    "eye-off",
-                    t.mode_off,
-                    t.mode_off_note,
-                    cx,
-                )),
-        );
-        if mode == HudMode::Global {
-            hud_card = hud_card.child(
-                div().flex().child(
-                    super::style::button("goto-global", t.edit_global, false)
-                        .child(super::style::icon(
-                            "arrow-right",
-                            13.,
-                            super::style::pal::muted(),
-                        ))
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Overlay, cx)),
-                        ),
+        let hud = match mode {
+            HudMode::Custom => self
+                .profile
+                .mangohud
+                .settings
+                .clone()
+                .unwrap_or_else(|| self.global.mangohud.settings.clone()),
+            _ => self.global.mangohud.settings.clone(),
+        };
+        let name = self
+            .selected_game()
+            .map(|g| g.name.to_string())
+            .unwrap_or_default();
+        let rows = vec![
+            style::row(
+                self.tr("Show in the game", "Oyunda göster"),
+                self.tr(
+                    "Frame rate and the other facts you picked.",
+                    "Kare hızını ve seçtiğin diğer bilgileri aç.",
                 ),
-            );
+                Some(
+                    widgets::switch(shown)
+                        .id("hud-shown")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let next = if shown {
+                                HudMode::Off
+                            } else if mode == HudMode::Off && global_on {
+                                HudMode::Global
+                            } else {
+                                // The shared layout is off for every game: this one gets its own.
+                                HudMode::Custom
+                            };
+                            this.set_hud_mode(next, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Use the general settings", "Genel ayarları kullan"),
+                if self.global.language == arkor_core::Language::Tr {
+                    format!(
+                        "Açıkken değişiklikler tüm oyunlara uygulanır; kapalıyken sadece {name} için düzenlersin."
+                    )
+                } else {
+                    format!("On, changes apply to every game; off, you edit {name} only.")
+                },
+                Some(
+                    widgets::switch(mode == HudMode::Global)
+                        .id("hud-global")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let next = if mode == HudMode::Global {
+                                HudMode::Custom
+                            } else {
+                                HudMode::Global
+                            };
+                            this.set_hud_mode(next, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        let backdrop = self
+            .selected_game()
+            .and_then(|g| self.library.get(&g.id.id).cloned())
+            .and_then(|entry| self.game_picture(&entry, cx))
+            .map(|(path, _)| path);
+        let mut extra = div().flex().flex_col().gap_4().child(style::rows_card(None, rows));
+        if mode == HudMode::Global && !global_on {
+            extra = extra.child(style::note(
+                self.tr("The general overlay is off", "Genel gösterge kapalı"),
+                self.t().mode_global_off_note,
+            ));
         }
-        let custom_editor = match (mode, self.profile.mangohud.settings.clone()) {
-            (HudMode::Custom, Some(hud)) => Some(self.render_hud_editor(&hud, cx)),
-            _ => None,
-        };
-
-        let mut out = div().flex().flex_col().gap_4().child(hud_card);
-        if let Some(editor) = custom_editor {
-            out = out.child(editor);
-        }
-        out
+        self.render_hud_editor(&hud, backdrop, Some(extra), cx)
     }
 
     /// Environment variables of this game.
     pub(super) fn render_env_card(&mut self, cx: &mut Context<Self>) -> Div {
-        widgets::section(self.tr("Environment variables", "Ortam değişkenleri"))
-            .child(self.env_editor(EnvScope::Game, cx))
+        use super::style;
+        let hint = self.tr(
+            "Write NAME=value, then press Enter. Use only what you know the meaning of.",
+            "AD=değer biçiminde yaz, sonra Enter'a bas. Yalnızca ne yaptığını bildiklerini kullan.",
+        );
+        widgets::section(self.tr("Environment variables", "Ortam değişkenleri")).child(
+            style::form_field_hint(
+                self.tr("Environment variables", "Ortam değişkenleri"),
+                hint,
+                self.env_editor(EnvScope::Game, cx),
+            ),
+        )
     }
 
     /// Steam picks Proton itself.
@@ -792,25 +833,23 @@ impl Library {
         );
         let extra = self.profile.extra_app.clone();
         let mut card = widgets::section(self.tr("Launch options and commands", "Başlatma seçenekleri ve komutlar"))
-            .child(widgets::setting_row(
+            .child(style::form_field_hint(
                 self.tr("Launch options", "Başlatma seçenekleri"),
                 self.tr(
                     "As in Steam: KEY=VALUE words become variables; %command% is the game, words around it wrap it.",
                     "Steam'deki gibi: ANAHTAR=DEĞER kelimeleri değişken olur; %command% oyundur, çevresindekiler onu sarar.",
                 ),
-                div().w(px(320.)).child(options),
+                options,
             ))
-            .child(widgets::divider())
-            .child(widgets::setting_row(
+            .child(style::form_field_hint(
                 self.tr("Before the game", "Oyundan önce"),
                 self.tr("A shell command; the game waits for it.", "Bir kabuk komutu; oyun onu bekler."),
-                div().w(px(320.)).child(pre),
+                pre,
             ))
-            .child(widgets::divider())
-            .child(widgets::setting_row(
-                self.tr("After the game", "Oyundan sonra"),
+            .child(style::form_field_hint(
+                self.tr("After the game closes", "Oyun kapandıktan sonra"),
                 self.tr("Runs when the game has closed.", "Oyun kapanınca çalışır."),
-                div().w(px(320.)).child(post),
+                post,
             ))
             .child(widgets::divider());
         card = match &extra.path {
@@ -1429,54 +1468,70 @@ impl Library {
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.elapsed().ok())
             .map(|d| ago(d.as_secs(), self.global.language));
+        // A dark console box, as a terminal shows it (the same in both themes).
         let mut lines = div()
             .id("log-lines")
             .flex()
             .flex_col()
+            .gap(px(6.))
             .max_h(px(420.))
             .overflow_y_scroll()
-            .p_3()
+            .px(px(20.))
+            .py(px(18.))
             .rounded(px(10.))
-            .bg(pal::bg().opacity(0.6))
-            .border_1()
-            .border_color(pal::glass_spec().border)
-            .text_xs()
+            .bg(gpui::rgb(0x15161a))
+            .text_sm()
             .font_family("monospace");
         if tail.is_empty() {
-            lines = lines.child(widgets::label(self.tr(
-                "No log yet: start the game once.",
-                "Henüz kayıt yok: oyunu bir kez başlat.",
-            )));
+            lines = lines.child(
+                div()
+                    .text_color(gpui::rgb(0x9a9ca6))
+                    .child(self.tr("No log yet: start the game once.", "Henüz kayıt yok: oyunu bir kez başlat.")),
+            );
         }
         for line in tail {
             let lower = line.to_lowercase();
-            let color =
-                if lower.contains("error") || lower.contains("err:") || lower.contains("failed") {
-                    pal::danger()
-                } else if lower.contains("warn") {
-                    pal::warning()
-                } else {
-                    pal::text_soft()
-                };
+            let color = if lower.contains("error") || lower.contains("err:") || lower.contains("failed") {
+                gpui::rgb(0xff8a8a)
+            } else if lower.contains("warn") {
+                gpui::rgb(0xf5c46b)
+            } else {
+                gpui::rgb(0xeceef3)
+            };
             lines = lines.child(div().text_color(color).child(line.to_string()));
         }
-        widgets::section(self.tr("Launch log", "Başlatma kaydı"))
-            .child(widgets::setting_row(
-                self.tr("Proton's own log", "Proton'un kendi kaydı"),
+        let when = match when {
+            Some(w) => format!("{} {w}", self.tr("Last start", "Son başlatma")),
+            None => self.tr("Last 60 lines", "Son 60 satır").to_string(),
+        };
+        let caption = format!(
+            "{when}  ·  {}",
+            self.tr(
+                "Check it for personal details before sharing it.",
+                "Paylaşmadan önce kişisel bilgileri kontrol et.",
+            )
+        );
+        widgets::section(self.tr("Launch log", "Başlatma günlüğü"))
+            .child(style::row(
+                self.tr("Keep a detailed log", "Ayrıntılı kayıt tut"),
                 self.tr(
-                    "Much more detail (PROTON_LOG) for hard problems; makes the game slower, so turn it off again.",
-                    "Zor sorunlar için çok daha fazla ayrıntı (PROTON_LOG); oyunu yavaşlatır, sonra kapat.",
+                    "Keeps Proton's own log (PROTON_LOG) on the next start too. It slows the game, so turn it off again.",
+                    "Bir sonraki açılışta Proton günlüğünü de sakla. Oyunu yavaşlatır, sonra yeniden kapat.",
                 ),
-                widgets::switch(self.profile.proton_log)
-                    .id("proton-log")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.profile.proton_log = !this.profile.proton_log;
-                        this.save();
-                        cx.notify();
-                    })),
+                Some(
+                    widgets::switch(self.profile.proton_log)
+                        .id("proton-log")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.profile.proton_log = !this.profile.proton_log;
+                            this.save();
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
             ))
-            .child(widgets::divider())
+            .child(lines)
+            .child(div().text_xs().text_color(pal::muted()).child(caption))
             .child(
                 div()
                     .flex()
@@ -1484,14 +1539,16 @@ impl Library {
                     .items_center()
                     .gap_2()
                     .child(
-                        div().flex_1().child(widgets::label(match when {
-                            Some(w) => format!("{} {w}", self.tr("Last start:", "Son başlatma:")),
-                            None => self.tr("Last 60 lines of the last start.", "Son başlatmanın son 60 satırı.").to_string(),
-                        })),
+                        style::icon_label_button(
+                            "log-retry",
+                            "refresh-cw",
+                            self.tr("Try again", "Yeniden dene"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx))),
                     )
                     .child(
                         style::button("log-refresh", self.tr("Refresh", "Yenile"), false)
-                            .child(style::icon("refresh-cw", 13., pal::muted()))
                             .on_click(cx.listener(|_, _, _, cx| cx.notify())),
                     )
                     .child(
@@ -1516,7 +1573,6 @@ impl Library {
                             })),
                     ),
             )
-            .child(lines)
     }
 }
 

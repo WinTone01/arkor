@@ -376,12 +376,24 @@ impl Library {
         let launch =
             widgets::section(self.tr("Environment (all games)", "Ortam (tüm oyunlar)")).child(env);
 
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(self.render_defaults_summary(cx))
+            .child(compat)
+            .child(new_games)
+            .child(launch)
+    }
+
+    /// The update rows' choice of how often to look.
+    pub(super) fn update_interval_chips(&self, cx: &mut Context<Self>) -> Div {
         let interval = self.global.update_interval();
         let mut chips = div().flex().flex_wrap().gap_2();
         for (ix, choice) in UpdateInterval::ALL.into_iter().enumerate() {
             let name = match choice {
-                UpdateInterval::Daily => self.tr("Once a day", "Günde bir"),
-                UpdateInterval::Weekly => self.tr("Once a week", "Haftada bir"),
+                UpdateInterval::Daily => self.tr("Every day", "Her gün"),
+                UpdateInterval::Weekly => self.tr("Every week", "Her hafta"),
                 UpdateInterval::OnGameStart => self.tr("When a game starts", "Oyun başlarken"),
                 UpdateInterval::Never => self.tr("Never", "Asla"),
             };
@@ -397,20 +409,103 @@ impl Library {
                 ),
             );
         }
-        let updates = widgets::section(self.tr("Updates", "Güncellemeler"))
-            .child(widgets::label(self.tr(
-                "How often Arkor looks for new versions of umu-launcher, the Steam Runtime, anti-cheat, \"Latest\" Protons, downloaded tools and itself. Daily and weekly checks run when Arkor starts; \"When a game starts\" updates the launch components right before each game. Whatever a game needs but is missing is always downloaded.",
-                "Arkor'un umu-launcher, Steam Runtime, anti-cheat, \"Latest\" Proton'lar, indirilen araçlar ve kendisi için yeni sürüm arama sıklığı. Günlük ve haftalık denetim Arkor açılırken yapılır; \"Oyun başlarken\" seçeneği başlatma bileşenlerini her oyundan hemen önce günceller. Bir oyunun ihtiyaç duyup eksik olan şeyi her zaman indirilir.",
-            )))
-            .child(chips);
+        chips
+    }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(compat)
-            .child(new_games)
-            .child(launch)
-            .child(updates)
+    /// Game defaults: the design's card of the main choices, above the details.
+    fn render_defaults_summary(&mut self, cx: &mut Context<Self>) -> Div {
+        let auto_proton = self.global.defaults.proton.is_none();
+        let cloud = !self.global.no_cloud_saves;
+        let recent = self
+            .recent_games()
+            .first()
+            .copied()
+            .and_then(|ix| self.games.get(ix).map(|g| (ix, g.name.clone())));
+        let first = arkor_launch::tools::installed_protons()
+            .first()
+            .map(|(n, _)| n.clone());
+        let mut rows = vec![
+            style::row(
+                self.tr("Automatic compatibility", "Otomatik uyumluluk"),
+                self.tr(
+                    "A fitting Proton is picked for each game (choose one below).",
+                    "Oyuna uygun sürüm seçilir (aşağıdan birini seçebilirsin).",
+                ),
+                Some(
+                    widgets::switch(auto_proton)
+                        .id("defaults-auto-proton")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let pick = if auto_proton { first.clone() } else { None };
+                            this.global.defaults.proton = pick;
+                            let r = this.global.save();
+                            this.report(r);
+                            cx.notify();
+
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+            style::row(
+                self.tr("Cloud saves", "Bulut kayıtları"),
+                self.tr(
+                    "Epic and GOG: newer saves come before a game starts and go up when it ends. Copies are kept.",
+                    "Epic ve GOG: yeni kayıtlar oyun başlamadan alınır, kapanınca yüklenir. Kopyalar saklanır.",
+                ),
+                Some(
+                    widgets::switch(cloud)
+                        .id("cloud-saves-all")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.global.no_cloud_saves = !this.global.no_cloud_saves;
+                            let saved = this.global.save();
+                            this.report(saved);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        if let Some((ix, name)) = recent {
+            rows.push(
+                style::row(
+                    self.tr("Game settings", "Oyun ayarları"),
+                    self.tr(
+                        "Different settings for one game: go to its settings.",
+                        "Bir oyunda farklı ayarlar kullanmak için profiline git.",
+                    ),
+                    Some(
+                        style::go_button("defaults-game", name)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select(super::Selection::Game(ix), cx);
+                                this.open_game_hub(true, cx);
+                            }))
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        rows.push(
+            style::row(
+                self.tr("Performance overlay", "Performans göstergesi"),
+                self.tr(
+                    "Which facts to see while playing.",
+                    "Oynarken hangi bilgileri görmek istiyorsun?",
+                ),
+                Some(
+                    style::go_button("defaults-hud", self.tr("Edit", "Düzenle"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("overlay"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        style::rows_card(None, rows)
     }
 }

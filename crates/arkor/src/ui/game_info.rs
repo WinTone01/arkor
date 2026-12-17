@@ -209,7 +209,7 @@ impl Library {
         };
         Some(self.achievement_part(
             "GOG",
-            Some(arkor_core::stats::format_duration(minutes * 60)),
+            Some(self.duration(minutes * 60)),
             &list,
         ))
     }
@@ -601,38 +601,6 @@ impl Library {
                         cx.listener(|this, _, _, cx| this.igdb_save(cx)),
                     ),
                 ),
-        ))
-    }
-
-    /// Settings → Integrations: Arkor's games in Sunshine.
-    pub(super) fn render_sunshine(&mut self, cx: &mut Context<Self>) -> Div {
-        let on = self.global.sunshine;
-        let found = arkor_launch::sunshine::config().is_some();
-        widgets::section("Sunshine / Apollo").child(widgets::setting_row(
-            self.tr("Games in Sunshine", "Oyunlar Sunshine'da"),
-            if found {
-                self.tr(
-                    "Moonlight lists Arkor's games and starts them with their settings. Only Arkor's entries change; your other applications stay.",
-                    "Moonlight Arkor'un oyunlarını listeler ve ayarlarıyla başlatır. Yalnızca Arkor'un girdileri değişir; diğer uygulamaların kalır.",
-                )
-            } else {
-                self.tr(
-                    "Sunshine is not set up on this computer.",
-                    "Bu bilgisayarda Sunshine kurulu değil.",
-                )
-            },
-            widgets::switch(on)
-                .id("sunshine")
-                .cursor_pointer()
-                .when(!found && !on, |s| s.opacity(0.4))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !found && !on {
-                        return;
-                    }
-                    this.global.sunshine = !on;
-                    this.save();
-                    this.sunshine_sync(cx);
-                })),
         ))
     }
 

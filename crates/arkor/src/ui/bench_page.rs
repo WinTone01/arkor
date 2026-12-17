@@ -68,20 +68,38 @@ impl Library {
             .map(|d| d.display().to_string())
             .unwrap_or_default();
         let runs = self.bench.runs.clone().unwrap_or_default();
-        let mut page = div().child(Self::header(
+        use super::style::{self, pal};
+        let mut page = div().flex().flex_col().gap(px(24.)).child(style::page_head(
             self.nav_title(super::shell::Nav::Bench),
             self.tr(
-                "Measure how smoothly a game runs. In the game, press Left Shift + F2 to start recording and again to stop (MangoHud must be on). Each recording appears here; pick two or more to compare them, e.g. before and after turning on a setting.",
-                "Bir oyunun ne kadar akıcı çalıştığını ölç. Oyunda kaydı başlatmak için Sol Shift + F2'ye bas, durdurmak için yine bas (MangoHud açık olmalı). Her kayıt burada görünür; ikisini ya da daha fazlasını seçip karşılaştır, ör. bir ayarı açmadan önce ve sonra.",
+                "Press Left Shift + F2 in a game to record (MangoHud must be on). Pick two or more to compare them.",
+                "Oynarken ölçüm kaydetmek için Sol Shift + F2 tuşlarına bas (MangoHud açık olmalı). İkisini ya da daha fazlasını seçip karşılaştır.",
+            ),
+            Some(
+                style::icon_label_button(
+                    "bench-settings",
+                    "sliders-horizontal",
+                    self.tr("Recording settings", "Kayıt ayarları"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open(Some("overlay#logging"));
+                    cx.notify();
+                }))
+                .into_any_element(),
             ),
         ));
 
-        let mut list = widgets::section(format!("{} · {dir}", self.tr("Runs", "Kayıtlar")));
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
         if runs.is_empty() {
-            list = list.child(widgets::label(self.tr("No logs yet.", "Henüz log yok.")));
-        }
-        if let Some(err) = &self.bench.error {
-            list = list.child(widgets::label(format!("⚠ {err}")));
+            rows.push(
+                style::row(
+                    self.tr("No measurements yet", "Henüz ölçüm yok"),
+                    format!("{} {dir}", self.tr("Recordings go to", "Kayıtlar buraya yazılır:")),
+                    None,
+                )
+                .into_any_element(),
+            );
         }
         for (ix, path) in runs.iter().enumerate() {
             let selected = self.bench.selected.contains(path);
@@ -115,14 +133,15 @@ impl Library {
                         cx.notify();
                     },
                 );
-                list = list.child(
+                rows.push(
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(360.)).child(input))
+                        .py(px(14.))
+                        .child(div().flex_1().child(input))
                         .child(
-                            widgets::chip(
+                            style::button(
                                 ("bench-rename-cancel", ix),
                                 self.tr("Cancel", "Vazgeç"),
                                 false,
@@ -132,73 +151,145 @@ impl Library {
                                 this.fields.remove("bench-rename");
                                 cx.notify();
                             })),
-                        ),
+                        )
+                        .into_any_element(),
                 );
                 continue;
             }
-            list = list.child(
+            let facts = match self.bench_run(path).map(Run::summary) {
+                Some(s) => format!(
+                    "{:.0} {}  ·  {} {:.0} FPS",
+                    s.seconds,
+                    self.tr("seconds", "saniye"),
+                    self.tr("Average", "Ortalama"),
+                    s.avg_fps
+                ),
+                None => self.tr("Could not be read", "Okunamadı").to_string(),
+            };
+            let small = |id: (&'static str, usize), icon: &'static str| {
+                div()
+                    .id(id)
+                    .size(px(34.))
+                    .flex_none()
+                    .rounded(px(9.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|h| h.bg(pal::raised()))
+                    .child(style::icon(icon, 15., pal::muted()))
+            };
+            rows.push(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(16.))
+                    .py(px(12.))
+                    .child(style::icon_tile("chart-line", 54., pal::accent()))
                     .child(
-                        widgets::chip(("bench-run", ix), name, selected).on_click(cx.listener(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(pal::text())
+                                    .child(name),
+                            )
+                            .child(div().text_sm().text_color(pal::muted()).child(facts)),
+                    )
+                    .child(
+                        small(("bench-ren", ix), "pencil").on_click(cx.listener(
                             move |this, _, _, cx| {
-                                if !this.bench.selected.contains(&p1) {
-                                    this.bench.selected.push(p1.clone());
-                                } else {
-                                    this.bench.selected.retain(|p| p != &p1);
-                                }
+                                this.fields.remove("bench-rename");
+                                this.bench.renaming = Some(p3.clone());
                                 cx.notify();
                             },
                         )),
                     )
+                    .child(small(("bench-del", ix), "trash").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.bench.error = bench::remove(&p2).err().map(|e| format!("{e:#}"));
+                            this.bench.parsed.remove(&p2);
+                            this.rescan_bench();
+                            cx.notify();
+                        },
+                    )))
                     .child(
-                        widgets::chip(
-                            ("bench-ren", ix),
-                            self.tr("Rename", "Yeniden adlandır"),
-                            false,
-                        )
+                        if selected {
+                            style::icon_label_button(
+                                ("bench-run", ix),
+                                "check",
+                                self.tr("Chosen", "Seçili"),
+                                true,
+                            )
+                        } else {
+                            style::go_button(("bench-run", ix), self.tr("Compare", "Karşılaştır"))
+                        }
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.fields.remove("bench-rename");
-                            this.bench.renaming = Some(p3.clone());
+                            if !this.bench.selected.contains(&p1) {
+                                this.bench.selected.push(p1.clone());
+                            } else {
+                                this.bench.selected.retain(|p| p != &p1);
+                            }
                             cx.notify();
                         })),
                     )
-                    .child(
-                        widgets::chip(("bench-del", ix), self.tr("Delete", "Sil"), false).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.bench.error =
-                                    bench::remove(&p2).err().map(|e| format!("{e:#}"));
-                                this.bench.parsed.remove(&p2);
-                                this.rescan_bench();
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                    .into_any_element(),
             );
+        }
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(style::rows_card(
+                Some(self.tr("Measurements", "Ölçümler").into()),
+                rows,
+            ));
+        if let Some(err) = &self.bench.error {
+            list = list.child(widgets::label(format!("⚠ {err}")));
         }
         list = list.child(
             div()
                 .flex()
                 .gap_2()
                 .child(
-                    widgets::chip("bench-refresh", self.tr("Refresh", "Yenile"), false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.rescan_bench();
-                            cx.notify();
-                        }),
-                    ),
+                    style::icon_label_button(
+                        "bench-refresh",
+                        "refresh-cw",
+                        self.tr("Refresh", "Yenile"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.rescan_bench();
+                        cx.notify();
+                    })),
                 )
                 .child(
-                    widgets::chip("bench-open", self.tr("Open folder", "Klasörü aç"), false)
-                        .on_click(cx.listener(|this, _, _, _| {
-                            if let Some(d) = this.bench_dir() {
-                                let _ = std::fs::create_dir_all(&d);
-                                let _ = std::process::Command::new("xdg-open").arg(d).spawn();
-                            }
-                        })),
+                    style::icon_label_button(
+                        "bench-open",
+                        "folder-open",
+                        self.tr("Open folder", "Klasörü aç"),
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, _| {
+                        if let Some(d) = this.bench_dir() {
+                            let _ = std::fs::create_dir_all(&d);
+                            let _ = std::process::Command::new("xdg-open").arg(d).spawn();
+                        }
+                    })),
                 ),
+        );
+        let fps_note = style::note(
+            self.tr("What is FPS?", "FPS ne demek?"),
+            self.tr(
+                "Frames per second reaching the screen. Sudden drops feel like stutter.",
+                "Saniyede ekrana gelen kare sayısıdır. Ani düşüşler takılma gibi hissedilebilir.",
+            ),
         );
         page = page.child(list);
 
@@ -220,13 +311,150 @@ impl Library {
             }
         }
         if runs.is_empty() {
-            return page;
+            return page.child(fps_note);
+        }
+        if runs.len() >= 2 {
+            page = page.child(self.bench_compare(&runs[0], &runs[1], cx));
         }
         page = page.child(self.bench_table(&runs));
         for run in &runs {
             page = page.child(self.bench_chart(run));
         }
-        page
+        page.child(fps_note)
+    }
+
+    /// The first two selected runs side by side: three figures, bars, and which one
+    /// held its frames steadier.
+    fn bench_compare(&self, a: &Run, b: &Run, cx: &mut Context<Self>) -> Div {
+        use super::style::{self, pal};
+        let (sa, sb) = (a.summary(), b.summary());
+        let tile = |label: &'static str, text: String| {
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .px(px(20.))
+                .py(px(16.))
+                .rounded(px(12.))
+                .bg(pal::raised())
+                .child(div().text_sm().text_color(pal::muted()).child(label))
+                .child(
+                    div()
+                        .text_size(px(22.))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(pal::text())
+                        .child(text),
+                )
+        };
+        let tiles = div()
+            .flex()
+            .gap(px(16.))
+            .child(tile(
+                self.tr("Average frame rate", "Ortalama kare hızı"),
+                format!("{:.0} → {:.0}", sa.avg_fps, sb.avg_fps),
+            ))
+            .child(tile(
+                self.tr("Slowest 1%", "En yavaş %1"),
+                format!("{:.0} → {:.0}", sa.low_1, sb.low_1),
+            ))
+            .child(tile(
+                self.tr("Frame time", "Kare süresi"),
+                format!("{:.1} → {:.1} ms", sa.avg_frametime, sb.avg_frametime),
+            ));
+        let bars: [(&str, f64, bool); 6] = [
+            (self.tr("Average A", "Ortalama A"), sa.avg_fps, true),
+            (self.tr("Average B", "Ortalama B"), sb.avg_fps, false),
+            (self.tr("Slowest 1% A", "En yavaş %1 A"), sa.low_1, true),
+            (self.tr("Slowest 1% B", "En yavaş %1 B"), sb.low_1, false),
+            (self.tr("Lowest A", "En düşük A"), sa.min_fps, true),
+            (self.tr("Lowest B", "En düşük B"), sb.min_fps, false),
+        ];
+        let max = bars.iter().map(|b| b.1).fold(1.0, f64::max);
+        let mut chart = div().flex().items_end().gap(px(14.)).h(px(150.));
+        for (label, v, first) in bars {
+            chart = chart.child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.))
+                    .h_full()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(pal::text())
+                            .child(format!("{v:.0}")),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(((v / max) as f32 * 100.).max(2.)))
+                            .rounded(px(4.))
+                            .bg(if first {
+                                pal::accent()
+                            } else {
+                                pal::accent().opacity(0.45)
+                            }),
+                    )
+                    .child(div().text_xs().text_color(pal::muted()).child(label)),
+            );
+        }
+        // Steadier: the higher slowest 1%, as a share of its own average.
+        let steady = |s: &bench::Summary| if s.avg_fps > 0.0 { s.low_1 / s.avg_fps } else { 0.0 };
+        let (an, bn) = (a.name(), b.name());
+        let verdict = match steady(&sa) - steady(&sb) {
+            d if d > 0.03 => format!(
+                "{} {an}.",
+                self.tr("Steadier frames:", "Daha düzenli kareler:")
+            ),
+            d if d < -0.03 => format!(
+                "{} {bn}.",
+                self.tr("Steadier frames:", "Daha düzenli kareler:")
+            ),
+            _ => self
+                .tr("Both held their frames about as steadily.", "İkisi de kareleri benzer düzende tuttu.")
+                .to_string(),
+        };
+        let game = self
+            .games
+            .iter()
+            .filter(|g| an.starts_with(&g.name) || bn.starts_with(&g.name))
+            .max_by_key(|g| g.name.len())
+            .map(|g| g.id.to_string());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(pal::text())
+                    .child(self.tr("Compare two measurements", "İki ölçümü karşılaştır")),
+            )
+            .child(tiles)
+            .child(style::card().px(px(24.)).pt(px(20.)).pb(px(16.)).child(chart))
+            .child(style::note(format!("A · {an}    B · {bn}"), verdict))
+            .when_some(game, |d, id| {
+                d.child(
+                    div().flex().child(
+                        style::icon_label_button(
+                            "bench-smooth",
+                            "sliders-horizontal",
+                            self.tr("Smoothness settings", "Akıcılık ayarları"),
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open(Some(&format!("{id}#smooth")));
+                            cx.notify();
+                        })),
+                    ),
+                )
+            })
     }
 
     fn bench_table(&self, runs: &[Run]) -> Div {

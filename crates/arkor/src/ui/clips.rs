@@ -4,11 +4,9 @@
 use std::time::Duration;
 
 use arkor_launch::clips;
-use gpui::prelude::FluentBuilder;
 use gpui::{Context, Div, Window, div, prelude::*};
 
 use super::console::{Act, Item, Kind, Opt, Row, Value};
-use super::style::{self, pal};
 use super::{Library, widgets};
 
 /// How long a clip can be, in seconds.
@@ -165,83 +163,108 @@ impl Library {
 
     // ---- The desktop ----
 
-    /// The Clips section of the settings page.
+    /// Settings → Game clips, as one card of rows.
     pub(super) fn render_clips(&self, cx: &mut Context<Self>) -> Div {
-        let mut card = widgets::section(self.tr("Clips", "Klipler"));
-        if !clips::available() {
-            return card.child(widgets::setting_row(
-                self.tr("Clips of games", "Oyun klipleri"),
+        use super::style;
+        let tool = style::row(
+            self.tr("Recording tool", "Kayıt aracı"),
+            if clips::available() {
+                self.tr("GPU Screen Recorder is installed.", "GPU Screen Recorder kurulu.")
+            } else {
                 self.tr(
                     "Needs GPU Screen Recorder (the gpu-screen-recorder package).",
-                    "GPU Screen Recorder gerekli (gpu-screen-recorder paketi).",
-                ),
-                div(),
-            ));
+                    "GPU Screen Recorder gereklidir (gpu-screen-recorder paketi).",
+                )
+            },
+            Some(
+                style::go_button("clips-tools", self.tr("Tools", "Araçlar"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open(Some("downloads#tools"));
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            ),
+        )
+        .into_any_element();
+        if !clips::available() {
+            return style::rows_card(None, vec![tool]);
         }
         let c = self.global.clips.clone();
-        card = card.child(widgets::setting_row(
-            self.tr("Clips of games", "Oyun klipleri"),
-            self.clips_text(),
-            widgets::switch(c.enabled)
-                .id("clips")
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.clips_opt_toggle(&Opt::Clips);
-                    cx.notify();
-                })),
-        ));
-        if !c.enabled {
-            return card;
-        }
-        let mut lengths = div().flex().gap_1();
-        for (ix, s) in LENGTHS.into_iter().enumerate() {
-            lengths = lengths.child(
-                widgets::chip(
-                    ("clip-length", ix),
-                    self.clip_length_name(s),
-                    c.seconds() == s,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.clips_opt_set(&Opt::ClipLength, &s.to_string());
-                    cx.notify();
-                })),
-            );
-        }
-        card.child(widgets::divider())
-            .child(widgets::setting_row(
-                self.tr("Clip length", "Klip uzunluğu"),
-                self.tr(
-                    "Longer clips keep more in memory.",
-                    "Uzun klipler bellekte daha çok yer tutar.",
+        let mut rows = vec![
+            style::row(
+                self.tr("Save the last moments", "Son anları kaydet"),
+                self.clips_text(),
+                Some(
+                    widgets::switch(c.enabled)
+                        .id("clips")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.clips_opt_toggle(&Opt::Clips);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
                 ),
-                lengths,
-            ))
-            .child(widgets::divider())
-            .child(widgets::setting_row(
-                self.tr("With the game's sound", "Oyunun sesiyle"),
-                "",
-                widgets::switch(!c.no_sound)
-                    .id("clip-sound")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.clips_opt_toggle(&Opt::ClipSound);
-                        cx.notify();
-                    })),
-            ))
-            .when_some(
-                clips::folder("").and_then(|f| f.parent().map(|p| p.to_path_buf())),
-                |card, dir| {
-                    card.child(widgets::divider()).child(widgets::setting_row(
-                        self.tr("Clips folder", "Klip klasörü"),
-                        dir.display().to_string(),
-                        style::button("clips-folder", self.tr("Open", "Aç"), false)
-                            .child(style::icon("folder-open", 13., pal::muted()))
-                            .on_click(move |_, _, _| {
-                                let _ = std::fs::create_dir_all(&dir);
-                                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-                            }),
-                    ))
-                },
             )
+            .into_any_element(),
+        ];
+        if c.enabled {
+            let mut lengths = div().flex().gap_1();
+            for (ix, s) in LENGTHS.into_iter().enumerate() {
+                lengths = lengths.child(
+                    widgets::chip(("clip-length", ix), self.clip_length_name(s), c.seconds() == s)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.clips_opt_set(&Opt::ClipLength, &s.to_string());
+                            cx.notify();
+                        })),
+                );
+            }
+            rows.push(
+                style::row(
+                    self.tr("Clip length", "Klip uzunluğu"),
+                    self.tr(
+                        "The part before you save. Longer clips keep more in memory.",
+                        "Kayıttan önceki bölüm. Uzun klipler bellekte daha çok yer tutar.",
+                    ),
+                    Some(lengths.into_any_element()),
+                )
+                .into_any_element(),
+            );
+            rows.push(
+                style::row(
+                    self.tr("Record the game's sound", "Oyun sesini kaydet"),
+                    self.tr("The sound is part of the clip.", "Ses klibe dahil edilir."),
+                    Some(
+                        widgets::switch(!c.no_sound)
+                            .id("clip-sound")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.clips_opt_toggle(&Opt::ClipSound);
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
+            );
+            if let Some(dir) = clips::folder("").and_then(|f| f.parent().map(|p| p.to_path_buf())) {
+                rows.push(
+                    style::row(
+                        self.tr("Clips folder", "Kayıt klasörü"),
+                        dir.display().to_string(),
+                        Some(
+                            style::go_button("clips-folder", self.tr("Open", "Aç"))
+                                .on_click(move |_, _, _| {
+                                    let _ = std::fs::create_dir_all(&dir);
+                                    let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                                })
+                                .into_any_element(),
+                        ),
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        rows.push(tool);
+        style::rows_card(None, rows)
     }
 }

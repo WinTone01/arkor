@@ -122,7 +122,8 @@ impl Library {
             lines.retain(|(_, _, d)| !matches!(d, Do::Play(_) | Do::Open(_)));
             let mut recent: Vec<usize> = self.recent_games();
             recent.truncate(4);
-            for ix in recent {
+            // Inserted at the top one by one: the last played goes in last, so it is first.
+            for ix in recent.into_iter().rev() {
                 if let Some(g) = self.games.get(ix) {
                     lines.insert(
                         0,
@@ -161,8 +162,8 @@ impl Library {
             return;
         }
         let placeholder = self.tr(
-            "Type a page, a game, or \"play\"…",
-            "Bir sayfa, bir oyun ya da \"oyna\" yaz…",
+            "Search a game, a page or an action",
+            "Oyun, sayfa veya işlem ara",
         );
         let input = cx.new(|cx| TextInput::field("", placeholder, cx));
         let sub = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -230,36 +231,78 @@ impl Library {
         let input = p.input.clone();
         let selected = p.selected;
         let lines = self.palette_matches();
-        let mut list = div().flex().flex_col().gap_0p5().p_1();
-        for (ix, (icon, text, _)) in lines.into_iter().enumerate() {
+        let recent: Vec<usize> = self.recent_games().into_iter().take(1).collect();
+        let mut list = div().flex().flex_col().px(px(12.)).pb(px(12.));
+        for (ix, (_, text, what)) in lines.into_iter().enumerate() {
             let on = ix == selected;
+            let (title, desc, button): (String, String, &'static str) = match &what {
+                Do::Go(nav) => (
+                    self.nav_title(*nav).to_string(),
+                    match nav {
+                        Nav::Add => self.tr("From a store or your computer.", "Mağazadan veya bilgisayarından."),
+                        Nav::Downloads => self.tr("Downloads and updates.", "İndirmeler ve güncellemeler."),
+                        Nav::Settings => self.tr("Appearance, connections and backups.", "Görünüm, bağlantılar ve yedekler."),
+                        Nav::Library => self.tr("All your games.", "Tüm oyunların."),
+                        Nav::Stats => self.tr("When and what you played.", "Ne zaman ne oynadığın."),
+                        _ => self.tr("Go to the page.", "Sayfaya git."),
+                    }
+                    .to_string(),
+                    self.tr("Open", "Aç"),
+                ),
+                Do::Play(g) => (
+                    self.games.get(*g).map(|g| g.name.to_string()).unwrap_or(text.clone()),
+                    if recent.contains(g) {
+                        self.tr("Last played", "Son oynanan").to_string()
+                    } else {
+                        self.tr("Start the game.", "Oyunu başlat.").to_string()
+                    },
+                    self.tr("Play", "Oyna"),
+                ),
+                Do::Open(g) => (
+                    self.games.get(*g).map(|g| g.name.to_string()).unwrap_or(text.clone()),
+                    self.tr("The game's page.", "Oyunun sayfası.").to_string(),
+                    self.tr("Open", "Aç"),
+                ),
+                Do::Console => (
+                    text.clone(),
+                    self.tr("Use it with a gamepad.", "Oyun koluyla kullan.").to_string(),
+                    self.tr("Switch", "Geç"),
+                ),
+                Do::Updates => (
+                    text.clone(),
+                    self.tr("Arkor and its tools.", "Arkor ve araçları.").to_string(),
+                    self.tr("Check", "Denetle"),
+                ),
+            };
             list = list.child(
                 div()
                     .id(("palette", ix))
                     .flex()
                     .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(8.))
+                    .gap_4()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(10.))
                     .cursor_pointer()
-                    .when(on, |d| d.bg(pal::accent().opacity(0.22)))
-                    .when(!on, |d| d.hover(|h| h.bg(pal::text().opacity(0.05))))
-                    .child(style::icon(
-                        icon,
-                        15.,
-                        if on {
-                            pal::accent_light()
-                        } else {
-                            pal::muted()
-                        },
-                    ))
+                    .when(on, |d| d.bg(pal::accent().opacity(0.12)))
+                    .when(!on, |d| d.hover(|h| h.bg(pal::text().opacity(0.04))))
                     .child(
                         div()
-                            .truncate()
-                            .when(on, |d| d.font_weight(FontWeight::MEDIUM))
-                            .child(text),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal::text())
+                                    .child(title),
+                            )
+                            .child(div().truncate().text_sm().text_color(pal::muted()).child(desc)),
                     )
+                    .child(style::go_button(("palette-go", ix), button))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.palette_run(Some(ix), window, cx)
                     })),
@@ -290,12 +333,32 @@ impl Library {
                         )
                         // Clicks inside do not close it.
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .w(px(560.))
-                        .max_h(px(520.))
+                        .w(px(640.))
+                        .max_h(px(640.))
                         .flex()
                         .flex_col()
                         .overflow_hidden()
-                        .child(div().p_3().child(input))
+                        .child(
+                            div()
+                                .px(px(24.))
+                                .pt(px(22.))
+                                .pb(px(14.))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_size(px(22.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(pal::text())
+                                        .child(self.tr("Quick actions", "Hızlı işlemler")),
+                                )
+                                .child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                                    "Open it from anywhere with Ctrl + K.",
+                                    "Ctrl + K ile her yerden aç.",
+                                )))
+                                .child(div().pt(px(8.)).child(input)),
+                        )
                         .child(list),
                 ),
         )

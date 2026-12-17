@@ -30,6 +30,7 @@ mod enhance;
 mod features;
 mod fields;
 mod friends;
+mod game_areas;
 mod game_info;
 mod game_overview;
 mod game_page;
@@ -219,6 +220,8 @@ pub struct Library {
     friends: friends::FriendsUi,
     /// The command palette (Ctrl+K), when open.
     palette: Option<palette::Palette>,
+    /// `--open palette`: open the palette once a window is there.
+    palette_pending: bool,
     /// Why downloads wait (asked every few seconds while the Downloads page shows).
     downloads_hold: Option<arkor_launch::downloads::Hold>,
     downloads_hold_at: Option<std::time::Instant>,
@@ -327,6 +330,7 @@ impl Library {
             info_igdb: None,
             stats_ui: Default::default(),
             palette: None,
+            palette_pending: false,
             friends: Default::default(),
             downloads_hold: None,
             downloads_hold_at: None,
@@ -545,7 +549,16 @@ impl Library {
             Some((a, g)) => (Some(a), Some(g)),
             None => (tab, None),
         };
+        // `#hud/metrics`: a part of the overlay editor.
+        if let Some(t) = group.and_then(hud_editor::HudTab::from_name) {
+            self.hud_tab = t;
+        }
         self.game_tab = area.and_then(GameTab::from_name).unwrap_or_default();
+        // `#smooth/framegen/lsfg`: and one setting's page.
+        let (group, feature) = match group.and_then(|g| g.split_once('/')) {
+            Some((g, f)) => (Some(g), features::FEATURES.iter().find(|x| x.id == f).map(|x| x.id)),
+            None => (group, None),
+        };
         let group = group.and_then(features::group).map(|g| g.key);
         // `#cover` opens the SteamGridDB cover picker too.
         self.sgdb_on_open = tab == Some("cover");
@@ -557,6 +570,10 @@ impl Library {
             None => return,
             Some("settings") if tab.is_none() => Selection::SettingsHome,
             Some("tools") => Selection::Tools,
+            Some("palette") => {
+                self.palette_pending = true;
+                Selection::Grid
+            }
             Some("friends") => Selection::Friends,
             Some("favorites" | "favourites") => {
                 self.filter.smart = Some(library_views::Smart::Favorites);
@@ -583,6 +600,9 @@ impl Library {
                     Some("integrations") => SettingsTab::Integrations,
                     Some("backups") => SettingsTab::Backups,
                     Some("shortcuts" | "keys") => SettingsTab::Shortcuts,
+                    Some("privacy" | "sync") => SettingsTab::Privacy,
+                    Some("clips") => SettingsTab::Clips,
+                    Some("updates") => SettingsTab::Updates,
                     _ => SettingsTab::General,
                 };
                 Selection::Global
@@ -603,9 +623,26 @@ impl Library {
                 Selection::Add
             }
             Some("protons") => Selection::Protons,
-            Some("stats" | "statistics") => Selection::Stats,
+            Some("stats" | "statistics") => {
+                self.stats_ui.journal = tab == Some("journal");
+                Selection::Stats
+            }
             Some("emulators") => {
-                self.emu_show_detail(tab);
+                let part = match tab {
+                    Some("emulators") => Some(0),
+                    Some("folders") => Some(1),
+                    Some("bios" | "covers") => Some(2),
+                    Some("achievements") => Some(3),
+                    Some("own") => Some(4),
+                    _ => None,
+                };
+                if let Some(page) = part {
+                    self.emu_show_detail(None);
+                    self.emu.page = page;
+                    self.emu.open = true;
+                } else {
+                    self.emu_show_detail(tab);
+                }
                 Selection::Emulators
             }
             Some("system") => Selection::System,
@@ -621,6 +658,13 @@ impl Library {
             Some("library") => Selection::Grid,
             Some("benchmarks") => Selection::Bench,
             Some("downloads") => {
+                use downloads_page::DlTab;
+                self.downloads.tab = match tab {
+                    Some("queue") => DlTab::Queue,
+                    Some("updates") => DlTab::Updates,
+                    Some("storage") => DlTab::Storage,
+                    _ => DlTab::Downloads,
+                };
                 if tab == Some("tools") {
                     self.downloads_show_tools();
                 }
@@ -644,6 +688,11 @@ impl Library {
         }
         self.set_selection(selection);
         self.game_ui.group = group;
+        self.game_ui.feature = feature;
+        // `local:far-cry-6#settings`: the game's settings overview.
+        if tab == Some("settings") {
+            self.game_ui.hub = true;
+        }
     }
 
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {

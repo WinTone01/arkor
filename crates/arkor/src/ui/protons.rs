@@ -7,7 +7,7 @@ use arkor_launch::proton_dl::{self, Release, Variant};
 use arkor_launch::{components, tools};
 use arkor_stores::prefix::human_size;
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{Context, Div, div, prelude::*, px};
 
 use super::Library;
 use super::widgets;
@@ -416,14 +416,99 @@ impl Library {
             }
         };
 
+        // What is installed and how Arkor picks, then the downloads.
+        let auto = self.global.defaults.proton.is_none();
+        let first = installed.first().map(|(n, _)| n.clone());
+        let mut rows: Vec<gpui::AnyElement> = vec![
+            style::row(
+                self.tr("Automatic choice", "Otomatik seçim"),
+                self.tr(
+                    "Arkor picks a suitable version for each game.",
+                    "Arkor oyuna uygun sürümü seçsin.",
+                ),
+                Some(
+                    div()
+                        .id("proton-auto")
+                        .cursor_pointer()
+                        .child(widgets::switch(auto))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.global.defaults.proton = if auto { first.clone() } else { None };
+                            let r = this.global.save();
+                            this.report(r);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
+        let home = dirs::home_dir().unwrap_or_default();
+        for (name, path) in &installed {
+            rows.push(
+                style::row(
+                    name.clone(),
+                    if path.starts_with(&home) {
+                        self.tr("Installed in your home folder.", "Kişisel klasöründe kurulu.")
+                    } else {
+                        self.tr("Managed by the system.", "Sistem tarafından yönetiliyor.")
+                    },
+                    Some(style::tag(self.tr("Installed", "Kurulu"), pal::accent_light()).into_any_element()),
+                )
+                .into_any_element(),
+            );
+        }
+        rows.push(
+            style::row(
+                self.tr("More versions", "Ek sürümler"),
+                self.tr(
+                    "Follow other versions in Downloads.",
+                    "Diğer sürümleri indirmeler bölümünden takip et.",
+                ),
+                Some(
+                    style::go_button("proton-updates", self.tr("Updates", "Güncellemeler"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.downloads.tab = super::downloads_page::DlTab::Updates;
+                            this.go(super::shell::Nav::Downloads, cx);
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        if let Some(ix) = self.recent_games().first().copied()
+            && let Some(g) = self.games.get(ix)
+        {
+            let name = g.name.clone();
+            rows.push(
+                style::row(
+                    self.tr("Game settings", "Oyun ayarları"),
+                    self.tr("Pick another version for one game.", "Bir oyun için farklı sürüm seç."),
+                    Some(
+                        style::go_button("proton-game", name)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select(super::Selection::Game(ix), cx);
+                                this.open_game_tab(super::features::GameTab::Runtime, cx);
+                                this.open_group("proton", cx);
+                            }))
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
         div()
-            .child(Self::header(
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(style::page_head(
                 self.nav_title(super::shell::Nav::Protons),
                 self.tr(
-                    "Proton is what runs Windows games on Linux. Arkor picks a good one by itself; install another here only if a game needs it. Choose one per game (game page → Compatibility) or for every game (Settings → Game defaults).",
-                    "Proton, Windows oyunlarını Linux'ta çalıştıran yazılımdır. Arkor kendiliğinden iyi bir tanesini seçer; buradan başkasını yalnızca bir oyun isterse kur. Oyun başına (oyun sayfası → Uyumluluk) ya da tüm oyunlar için (Ayarlar → Oyun varsayılanları) seç.",
+                    "Proton helps Windows games open on Linux.",
+                    "Proton, Windows oyunlarının Linux'ta açılmasına yardımcı olur.",
                 ),
+                None,
             ))
+            .child(style::rows_card(None, rows))
             .child(content)
     }
 }

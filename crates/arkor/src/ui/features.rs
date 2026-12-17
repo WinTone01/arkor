@@ -47,15 +47,15 @@ impl GameTab {
 
     pub(super) fn icon(self) -> &'static str {
         match self {
-            GameTab::Overview => "layout-dashboard",
-            GameTab::Game => "gamepad-2",
-            GameTab::Smooth => "zap",
-            GameTab::Picture => "palette",
-            GameTab::Hud => "gauge",
-            GameTab::Runtime => "wine",
-            GameTab::Launch => "rocket",
-            GameTab::Mods => "puzzle",
-            GameTab::Help => "life-buoy",
+            GameTab::Overview => "gamepad-2",
+            GameTab::Game => "folder-open",
+            GameTab::Smooth => "sliders-horizontal",
+            GameTab::Picture => "monitor",
+            GameTab::Hud => "layout-grid",
+            GameTab::Runtime => "settings-2",
+            GameTab::Launch => "play",
+            GameTab::Mods => "plus",
+            GameTab::Help => "circle-question-mark",
         }
     }
 
@@ -169,138 +169,252 @@ pub(super) struct Feature {
 fn always(_: &Library, _: &LibraryGame) -> bool {
     true
 }
-/// A category inside an area: what the player picks first, before the tools.
+/// A category inside an area: what the player picks first, before the tools. On the
+/// area's page it is a card named after the problem it solves.
 pub(super) struct Group {
     pub tab: GameTab,
     pub key: &'static str,
     pub icon: &'static str,
+    /// The colour of its icon tile on the area's page.
+    pub tint: u32,
+    /// The card on the area's page: the problem, in the player's words.
+    pub card: (&'static str, &'static str),
+    /// The title of its own page.
     pub name: (&'static str, &'static str),
+    /// The card's sentence: what can help.
     pub desc: (&'static str, &'static str),
+    /// The line under its page's title.
+    pub lead: (&'static str, &'static str),
+    /// A note at the end of its page: (title en, title tr, text en, text tr).
+    pub note: Option<(&'static str, &'static str, &'static str, &'static str)>,
 }
+
+const VIOLET: u32 = 0x6b5bf2;
+const TEAL: u32 = 0x14a38b;
+const ORANGE: u32 = 0xe8781f;
+const BLUE: u32 = 0x3b7ff0;
 
 pub(super) const GROUPS: &[Group] = &[
     Group {
         tab: GameTab::Smooth,
         key: "upscale",
-        icon: "scan-eye",
-        name: ("Upscaling: more FPS", "Ölçekleme: daha fazla FPS"),
+        icon: "monitor",
+        tint: VIOLET,
+        card: ("The game runs heavy", "Oyun ağır çalışıyor"),
+        name: ("Lighten the picture load", "Görüntü yükünü azalt"),
         desc: (
-            "The game draws at a lower resolution and a smart upscaler (DLSS, FSR, XeSS) makes it sharp again.",
-            "Oyun daha düşük çözünürlükte çizer, akıllı bir ölçekleyici (DLSS, FSR, XeSS) görüntüyü yeniden netleştirir.",
+            "The game can draw a smaller picture and fit it to the screen, so the graphics card has less to do.",
+            "Oyun daha küçük bir görüntü hazırlayıp ekrana sığdırabilir. Böylece ekran kartının yükü azalabilir.",
         ),
+        lead: (
+            "The game can draw the picture smaller and enlarge it. This can blur some details.",
+            "Oyun görüntüyü daha küçük boyutta hazırlayıp büyütebilir. Bu işlem bazı ayrıntıları bulanıklaştırabilir.",
+        ),
+        note: Some((
+            "Check the game's own picture menu first",
+            "Önce oyunun görüntü menüsünü kontrol et",
+            "The version switches here do not add a feature the game does not have.",
+            "Buradaki sürüm ayarları, oyunda bulunmayan bir özelliği tek başına eklemez.",
+        )),
     },
     Group {
         tab: GameTab::Smooth,
         key: "framegen",
-        icon: "layers",
-        name: (
-            "Frame generation: smoother motion",
-            "Kare üretimi: daha akıcı hareket",
-        ),
+        icon: "layout-grid",
+        tint: TEAL,
+        card: ("Motion looks choppy", "Hareketler kesik görünüyor"),
+        name: ("Frame generation", "Ara kare oluşturma"),
         desc: (
-            "Adds made-up frames between the real ones, so 60 FPS can look like 120. Works best when the game already runs well.",
-            "Gerçek karelerin arasına üretilmiş kareler ekler; 60 FPS 120 gibi görünebilir. Oyun zaten iyi çalışıyorsa en iyi sonucu verir.",
+            "If the game already runs steadily, frames added in between can make motion look smoother.",
+            "Oyun zaten düzenli çalışıyorsa araya eklenen kareler hareketleri daha akıcı gösterebilir.",
         ),
+        lead: (
+            "Adding a new frame between two pictures can smooth motion. Keys may answer later.",
+            "İki görüntü arasına yeni bir kare eklemek hareketi yumuşatabilir. Tuşlara yanıt gecikebilir.",
+        ),
+        note: Some((
+            "Pick one method",
+            "Tek yöntem seç",
+            "Using more than one method at a time can break the picture. Switch off the one that is on before trying another.",
+            "Aynı anda birden fazla yöntem kullanmak görüntüyü bozabilir. Başka bir yöntemi denemeden önce açık olanı kapat.",
+        )),
     },
     Group {
         tab: GameTab::Smooth,
         key: "latency",
-        icon: "mouse-pointer-click",
-        name: ("Less input delay", "Daha az gecikme"),
+        icon: "mouse-pointer-2",
+        tint: ORANGE,
+        card: ("Keys react late", "Tuşlar geç tepki veriyor"),
+        name: ("Quicker response to keys", "Tuşlara daha hızlı tepki"),
         desc: (
-            "The game reacts sooner to your mouse, keyboard and gamepad. Good for shooters and fighting games.",
-            "Oyun fareye, klavyeye ve kola daha çabuk tepki verir. Nişancı ve dövüş oyunları için iyidir.",
+            "Try to see the result of a key press or mouse move on screen sooner.",
+            "Tuşa bastığında veya fareyi hareket ettirdiğinde sonucu ekranda daha erken görmeyi dene.",
         ),
+        lead: (
+            "Try one option first. To see the result, move the mouse or press a key in the same scene.",
+            "Önce bir seçeneği dene. Sonucu görmek için aynı sahnede fareyi hareket ettir veya bir tuşa bas.",
+        ),
+        note: Some((
+            "If motion still lags",
+            "Hareketler hâlâ gecikiyorsa",
+            "If frame generation is on, switch it off and try again. A smoother picture does not always mean a shorter response time.",
+            "Ara kare oluşturma açıksa kapatıp tekrar dene. Daha akıcı bir görüntü her zaman daha kısa tepki süresi sağlamaz.",
+        )),
     },
     Group {
         tab: GameTab::Smooth,
         key: "stutter",
-        icon: "activity",
-        name: ("Fewer stutters & power", "Takılma ve güç"),
+        icon: "sliders-horizontal",
+        tint: BLUE,
+        card: ("The game stutters now and then", "Oyun ara sıra takılıyor"),
+        name: ("Stutters and power use", "Takılmalar ve güç kullanımı"),
         desc: (
-            "Less hitching, a lower frame rate while you are away, and no sleep while you play.",
-            "Daha az takılma, sen başında değilken daha düşük kare hızı ve oynarken uykuya geçmeme.",
+            "Keep the prepared graphics for short pauses. Set the power use while the game is in the background too.",
+            "Kısa duraksamalar için hazırlanan grafikleri sakla. Oyun arka plandayken güç tüketimini de ayarla.",
         ),
-    },
-    Group {
-        tab: GameTab::Picture,
-        key: "effects",
-        icon: "wand-sparkles",
-        name: ("Sharpness & colours", "Keskinlik ve renkler"),
-        desc: (
-            "Make a blurry picture sharper, colours more vivid, or add ReShade effects.",
-            "Bulanık görüntüyü keskinleştir, renkleri canlandır ya da ReShade efektleri ekle.",
+        lead: (
+            "If it pauses briefly when you enter a new area, try a bigger store for graphics first.",
+            "Yeni bir bölgeye girince kısa duraksamalar oluyorsa önce grafiklerin saklandığı alanı artırmayı dene.",
         ),
+        note: None,
     },
     Group {
         tab: GameTab::Picture,
         key: "screen",
         icon: "monitor",
-        name: ("Resolution, window & HDR", "Çözünürlük, pencere ve HDR"),
+        tint: VIOLET,
+        card: ("Screen and window", "Ekran ve pencere"),
+        name: ("Screen and window", "Ekran ve pencere"),
         desc: (
-            "Force a resolution or refresh rate, fullscreen, and HDR on HDR screens.",
-            "Çözünürlüğü ya da yenileme hızını zorla, tam ekran yap, HDR ekranda HDR aç.",
+            "Change the size or the fullscreen setting if the game does not fit the screen.",
+            "Oyun ekrana sığmıyorsa boyutu veya tam ekran ayarını değiştir.",
         ),
+        lead: (
+            "Resolution, refresh rate, fullscreen and HDR for this game.",
+            "Bu oyun için çözünürlük, yenileme hızı, tam ekran ve HDR.",
+        ),
+        note: None,
+    },
+    Group {
+        tab: GameTab::Picture,
+        key: "effects",
+        icon: "sliders-horizontal",
+        tint: VIOLET,
+        card: ("Sharpness and edges", "Keskinlik ve kenarlar"),
+        name: ("Sharpness and edges", "Keskinlik ve kenarlar"),
+        desc: (
+            "Reduce blur or smooth jagged edges.",
+            "Bulanıklığı azalt veya tırtıklı kenarları yumuşat.",
+        ),
+        lead: (
+            "Effects drawn on top of the game's picture. Change one at a time and look in the game.",
+            "Oyunun görüntüsünün üstüne çizilen efektler. Tek tek değiştirip oyunda bak.",
+        ),
+        note: None,
+    },
+    Group {
+        tab: GameTab::Picture,
+        key: "color",
+        icon: "sun",
+        tint: VIOLET,
+        card: ("Light and colour", "Işık ve renk"),
+        name: ("Light and colour", "Işık ve renk"),
+        desc: (
+            "Adjust brightness, contrast and colour strength.",
+            "Parlaklığı, kontrastı ve renk yoğunluğunu düzenle.",
+        ),
+        lead: (
+            "Make dark scenes easier to read or colours more vivid. The game's own brightness setting comes first.",
+            "Karanlık sahneleri daha okunur ya da renkleri daha canlı yap. Önce oyunun kendi parlaklık ayarına bak.",
+        ),
+        note: None,
     },
     Group {
         tab: GameTab::Picture,
         key: "layers",
-        icon: "layers-2",
-        name: ("Other layers", "Diğer katmanlar"),
+        icon: "plus",
+        tint: VIOLET,
+        card: ("Picture add-ons", "Görüntü eklentileri"),
+        name: ("Picture add-ons", "Görüntü eklentileri"),
         desc: (
             "Other picture add-ons installed on this computer.",
             "Bu bilgisayarda kurulu diğer görüntü eklentileri.",
         ),
+        lead: (
+            "Other picture add-ons installed on this computer. Switch on only the ones you know.",
+            "Bu bilgisayarda kurulu diğer görüntü eklentileri. Yalnızca tanıdıklarını aç.",
+        ),
+        note: None,
     },
     Group {
         tab: GameTab::Runtime,
         key: "proton",
-        icon: "wine",
-        name: ("Proton & versions", "Proton ve sürümler"),
-        desc: (
+        icon: "gamepad-2",
+        tint: VIOLET,
+        card: ("Version that runs the game", "Oyunu çalıştıran sürüm"),
+        name: ("Version that runs the game", "Oyunu çalıştıran sürüm"),
+        desc: ("Steam and Proton settings", "Steam ve Proton ayarları"),
+        lead: (
             "Proton lets Windows games run on Linux. Arkor picks one for you; change it only if the game has problems.",
             "Proton, Windows oyunlarının Linux'ta çalışmasını sağlar. Arkor senin için birini seçer; yalnızca oyunda sorun varsa değiştir.",
         ),
+        note: None,
     },
     Group {
         tab: GameTab::Runtime,
         key: "fixes",
-        icon: "bandage",
-        name: ("Crash & start-up fixes", "Çökme ve açılma düzeltmeleri"),
-        desc: (
+        icon: "refresh-cw",
+        tint: VIOLET,
+        card: ("Game fixes", "Oyun düzeltmeleri"),
+        name: ("Game fixes", "Oyun düzeltmeleri"),
+        desc: ("Start-up and graphics problems", "Açılış ve grafik sorunları"),
+        lead: (
             "Switches that help when a game crashes, freezes, shows a black screen or will not start.",
             "Oyun çöktüğünde, donduğunda, siyah ekran verdiğinde ya da açılmadığında yardımcı olan anahtarlar.",
         ),
+        note: None,
     },
     Group {
         tab: GameTab::Runtime,
         key: "gpu",
-        icon: "cpu",
+        icon: "monitor",
+        tint: VIOLET,
+        card: ("Graphics card", "Ekran kartı"),
         name: ("Graphics card", "Ekran kartı"),
-        desc: (
+        desc: ("The card the game uses", "Oyunun kullanacağı kart"),
+        lead: (
             "Which card the game uses, and what it is told about it.",
             "Oyunun hangi kartı kullandığı ve kart hakkında ona ne söylendiği.",
         ),
+        note: None,
     },
     Group {
         tab: GameTab::Runtime,
         key: "pads",
-        icon: "gamepad-2",
-        name: ("Gamepads", "Oyun kolları"),
-        desc: (
+        icon: "mouse-pointer-2",
+        tint: VIOLET,
+        card: ("Gamepad and input", "Oyun kolu ve giriş"),
+        name: ("Gamepad and input", "Oyun kolu ve giriş"),
+        desc: ("Keys and devices", "Tuşlar ve cihazlar"),
+        lead: (
             "Fixes for gamepads that are not found, have the wrong buttons or do not vibrate.",
             "Bulunmayan, tuşları yanlış görünen ya da titreşmeyen kollar için düzeltmeler.",
         ),
+        note: None,
     },
     Group {
         tab: GameTab::Runtime,
         key: "tools",
-        icon: "wrench",
-        name: ("Tools & extras", "Araçlar ve ekler"),
-        desc: (
+        icon: "folder-open",
+        tint: VIOLET,
+        card: ("Windows tools", "Windows araçları"),
+        name: ("Windows tools", "Windows araçları"),
+        desc: ("For supported games", "Desteklenen oyunlara özel"),
+        lead: (
             "Wine tools, Discord, recording and the Epic overlay.",
             "Wine araçları, Discord, kayıt ve Epic katmanı.",
         ),
+        note: None,
     },
 ];
 
@@ -313,7 +427,7 @@ type Start = fn(&mut Library, &mut Context<Library>);
 
 /// Features that need a download before they can be used: whether it is there (Arkor's
 /// copy or a system one), and how to get it. Until then their panel is a Download button.
-fn download_of(id: &str) -> Option<(Ready, Start)> {
+pub(super) fn download_of(id: &str) -> Option<(Ready, Start)> {
     Some(match id {
         "vksumi" => (
             |l| l.tools.layer_tools[0] || l.layer_present("ENABLE_VKSUMI"),
@@ -1037,7 +1151,7 @@ pub(super) const FEATURES: &[Feature] = &[
     Feature {
         id: "vksumi",
         tab: GameTab::Picture,
-        group: "effects",
+        group: "color",
         icon: "contrast",
         name: ("Colour grading (vkSumi)", "Renk ayarı (vkSumi)"),
         desc: (
@@ -1101,10 +1215,10 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Help,
         group: "",
         icon: "scroll-text",
-        name: ("Launch log", "Başlatma kaydı"),
+        name: ("Launch log", "Başlatma günlüğü"),
         desc: (
-            "What happened on the last start, and Proton's own log.",
-            "Son başlatmada ne olduğu ve Proton'un kendi kaydı.",
+            "The last messages written while the game started.",
+            "Oyun açılırken kaydedilen son iletiler.",
         ),
         keywords: "log kayıt proton_log error hata",
         applies: always,
@@ -1227,6 +1341,12 @@ impl Library {
         self.feature_query.clear();
         self.fields.inputs.remove("feature-search");
         self.game_ui.expanded.insert(feature_id, true);
+        // Areas with categories show a setting on its own page.
+        let paged = FEATURES
+            .iter()
+            .any(|f| f.id == feature_id && !f.group.is_empty() && f.tab == tab);
+        self.game_ui.feature = paged.then_some(feature_id);
+        self.game_ui.show_all = false;
     }
 
     /// A feature as a panel: closed it is one line (what it does, whether it is on);
@@ -1401,21 +1521,67 @@ impl Library {
         }
         let applicable = self.applicable(&entry);
         let has_mods = applicable.iter().any(|f| f.tab == GameTab::Mods);
-        let page = div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(div().flex().child(if self.game_ui.from_page {
+        let feature_page = self
+            .game_ui
+            .feature
+            .and_then(|id| applicable.iter().copied().find(|f| f.id == id && f.tab == self.game_tab));
+        let group_page = self
+            .game_ui
+            .group
+            .and_then(group)
+            .filter(|g| g.tab == self.game_tab);
+        let back = if searching {
+            None
+        } else if let Some(f) = feature_page {
+            // A setting's page: back to its category (or its area).
+            Some(match group(f.group) {
+                Some(g) => style::back_link("game-back", self.tr(g.name.0, g.name.1).to_string())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.game_ui.feature = None;
+                        cx.notify();
+                    })),
+                None => style::back_link("game-back", f.tab.name(self).to_string()).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.game_ui.feature = None;
+                        this.game_ui.group = None;
+                        cx.notify();
+                    }),
+                ),
+            })
+        } else if group_page.is_some() {
+            Some(
+                style::back_link("game-back", self.game_tab.name(self).to_string()).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.game_ui.group = None;
+                        this.game_ui.show_all = false;
+                        cx.notify();
+                    }),
+                ),
+            )
+        } else {
+            None
+        };
+        let back = back.unwrap_or_else(|| {
+            if self.game_ui.from_page {
                 // Opened from the game's page: back to it.
                 style::back_link("game-back", entry.name.clone())
                     .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(false, cx)))
             } else {
                 style::back_link(
                     "game-back",
-                    format!("{} {}", entry.name, self.tr("settings", "ayarları")),
+                    self.tr("Game settings", "Oyun ayarları"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx)))
-            }))
+            }
+        });
+        let page = div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            // A mods sub-page has its own way back (to the mods list).
+            .when(!(self.game_tab == GameTab::Mods && self.mods_sub_page()), |p| {
+                p.child(div().flex().child(back))
+            })
             .children(self.render_now_playing(cx))
             .children(self.render_saves_question(cx));
         let mut content = div().flex().flex_col().gap_4();
@@ -1451,7 +1617,63 @@ impl Library {
                 .child(content);
         }
 
+        if let Some(f) = feature_page {
+            return page.child(self.render_feature_page(f, cx));
+        }
         let tab = self.game_tab;
+        if super::game_areas::groups_of(tab).next().is_some() {
+            let in_tab: Vec<&'static Feature> =
+                applicable.into_iter().filter(|f| f.tab == tab).collect();
+            if let Some(g) = group_page {
+                let feats = in_tab.into_iter().filter(|f| f.group == g.key).collect::<Vec<_>>();
+                let body = if feats.is_empty() {
+                    style::page_head(self.tr(g.name.0, g.name.1), self.tr(g.lead.0, g.lead.1), None)
+                        .child(style::note(
+                            self.tr("Nothing here for this game", "Bu oyun için burada bir şey yok"),
+                            self.tr(
+                                "These settings work only for some kinds of games (for example Windows games run with Proton).",
+                                "Bu ayarlar yalnızca bazı oyunlarda çalışır (örneğin Proton ile çalışan Windows oyunlarında).",
+                            ),
+                        ))
+                } else {
+                    self.render_group_page(g, feats, cx)
+                };
+                return page.child(body);
+            }
+            let groups: Vec<&'static Group> = super::game_areas::groups_of(tab).collect();
+            return page.child(self.render_area_home(&entry, &groups, cx));
+        }
+        if matches!(tab, GameTab::Game | GameTab::Launch) {
+            let in_tab: Vec<&'static Feature> =
+                applicable.into_iter().filter(|f| f.tab == tab).collect();
+            return page.child(self.render_area_rows(&entry, in_tab, cx));
+        }
+        if tab == GameTab::Mods && self.mods_ready() {
+            return page.child(self.render_mods_page(cx));
+        }
+        if tab == GameTab::Hud {
+            return page
+                .child(style::page_head(
+                    tab.name(self),
+                    self.tr(
+                        "Pick what to see while playing. The values only show the layout.",
+                        "Oynarken görmek istediğin bilgileri seç. Değerler yerleşimi göstermek için örnektir.",
+                    ),
+                    Some(
+                        style::icon_label_button(
+                            "hud-bench",
+                            "list",
+                            self.tr("Measurements", "Ölçümler"),
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.go(super::shell::Nav::Bench, cx)
+                        }))
+                        .into_any_element(),
+                    ),
+                ))
+                .child(self.render_mangohud_card(cx));
+        }
         let mut in_tab: Vec<&'static Feature> =
             applicable.into_iter().filter(|f| f.tab == tab).collect();
         // The area's categories that have something for this game.

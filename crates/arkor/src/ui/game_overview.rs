@@ -23,6 +23,8 @@ impl Library {
         self.game_tab = tab;
         self.game_ui.hub = false;
         self.game_ui.group = None;
+        self.game_ui.feature = None;
+        self.game_ui.show_all = false;
         self.game_ui.settings = true;
         self.feature_query.clear();
         self.fields.inputs.remove("feature-search");
@@ -179,13 +181,15 @@ impl Library {
         self.game_ui.settings = false;
         self.game_tab = GameTab::Overview;
         self.game_ui.group = None;
+        self.game_ui.feature = None;
+        self.game_ui.show_all = false;
         self.feature_query.clear();
         self.fields.inputs.remove("feature-search");
         cx.notify();
     }
 
     /// The wide picture of the game (a store's, SteamGridDB's, or its cover).
-    fn game_picture(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Option<(std::path::PathBuf, cover_art::Size)> {
+    pub(super) fn game_picture(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Option<(std::path::PathBuf, cover_art::Size)> {
         self.console_behind(&Art::Game(entry.id.clone()), cx)
             .map(|b| (b.path, b.size))
     }
@@ -227,7 +231,7 @@ impl Library {
         let played = if secs > 0 {
             format!(
                 "{} {}",
-                arkor_core::stats::format_duration(secs),
+                self.duration(secs),
                 self.tr("played", "oynadın")
             )
         } else {
@@ -569,18 +573,25 @@ impl Library {
             .filter(|t| *t != GameTab::Overview && applicable.iter().any(|f| f.tab == *t))
             .collect();
         let per_row = if self.viewport_w >= 1180. { 3 } else if self.viewport_w >= 860. { 2 } else { 1 };
-        let mut grid = div().flex().flex_col().gap(px(16.));
-        let mut row = div().flex().gap(px(16.));
-        let mut n = 0;
-        for (ix, tab) in tabs.iter().copied().enumerate() {
+        let mut cells = Vec::new();
+        // The game's own page comes first, as "Overview".
+        let all = std::iter::once(GameTab::Overview).chain(tabs.iter().copied());
+        for (ix, tab) in all.enumerate() {
             let on = applicable
                 .iter()
                 .filter(|f| f.tab == tab && f.active.is_some_and(|a| a(self)))
                 .count();
+            let (name, short) = if tab == GameTab::Overview {
+                (
+                    self.tr("Overview", "Genel bakış"),
+                    self.tr("Progress and quick settings", "İlerlemem ve hızlı ayarlar"),
+                )
+            } else {
+                (tab.name(self), tab.short(self))
+            };
             let card = style::card()
                 .id(("game-area", ix))
-                .flex_1()
-                .min_w(px(220.))
+                .size_full()
                 .p(px(21.))
                 .flex()
                 .flex_col()
@@ -593,16 +604,7 @@ impl Library {
                         .items_start()
                         .justify_between()
                         .mb(px(10.))
-                        .child(
-                            div()
-                                .size(px(38.))
-                                .rounded(px(9.))
-                                .bg(pal::accent_soft())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(style::icon(tab.icon(), 19., pal::accent_light())),
-                        )
+                        .child(style::icon_tile(tab.icon(), 38., pal::accent()))
                         .child(
                             div()
                                 .flex()
@@ -621,29 +623,19 @@ impl Library {
                     div()
                         .text_size(px(18.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(tab.name(self)),
+                        .child(name),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(pal::muted())
-                        .child(tab.short(self)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.open_game_tab(tab, cx)));
-            row = row.child(card);
-            n += 1;
-            if n == per_row {
-                grid = grid.child(row);
-                row = div().flex().gap(px(16.));
-                n = 0;
-            }
+                .child(div().text_sm().text_color(pal::muted()).child(short))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if tab == GameTab::Overview {
+                        this.open_game_hub(false, cx);
+                    } else {
+                        this.open_game_tab(tab, cx);
+                    }
+                }));
+            cells.push(card.into_any_element());
         }
-        if n > 0 {
-            for _ in n..per_row {
-                row = row.child(div().flex_1().min_w(px(220.)));
-            }
-            grid = grid.child(row);
-        }
+        let grid = super::game_areas::card_grid(cells, per_row);
         // What is switched on for this game, each one a way to its settings.
         let mut on_tags = div().flex().flex_wrap().gap(px(8.));
         let mut any_on = false;
@@ -690,19 +682,16 @@ impl Library {
                         .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(false, cx))),
                 ),
             )
-            .child(Self::header(
+            .child(style::page_head(
                 title,
-                format!(
-                    "{} {}",
-                    self.tr("Changes here are kept for", "Yaptığın değişiklikler yalnızca"),
-                    if self.global.language == arkor_core::Language::Tr {
-                        format!("{} için kaydedilir.", entry.name)
-                    } else {
-                        format!("{} only.", entry.name)
-                    }
-                ),
+                if self.global.language == arkor_core::Language::Tr {
+                    format!("Yaptığın değişiklikler yalnızca {} için kaydedilir.", entry.name)
+                } else {
+                    format!("Changes here are kept for {} only.", entry.name)
+                },
+                None,
             ))
-            .children(on_row)
             .child(grid)
+            .children(on_row)
     }
 }

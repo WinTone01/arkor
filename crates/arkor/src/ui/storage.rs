@@ -52,60 +52,137 @@ impl Library {
         .detach();
     }
 
+    /// The free space on the games' disk, once measured ("186 GB").
+    pub(super) fn storage_free(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if self.storage.data.is_none() {
+            self.storage_scan(cx);
+        }
+        let (disks, _, _) = self.storage.data.as_ref()?;
+        let games = self.global.games_dir();
+        let disk = disks
+            .iter()
+            .filter(|d| games.starts_with(&d.mount))
+            .max_by_key(|d| d.mount.as_os_str().len())
+            .or(disks.first())?;
+        Some(storage::human(disk.free))
+    }
+
     pub(super) fn render_storage(&mut self, cx: &mut Context<Self>) -> Div {
         if self.storage.data.is_none() {
             self.storage_scan(cx);
         }
-        let mut card = widgets::section(self.tr("Disk space", "Disk alanı")).child(widgets::label(self.tr(
-            "How full the disks are, what each game takes, and what can be deleted safely.",
-            "Disklerin ne kadar dolu olduğu, her oyunun ne kadar yer kapladığı ve neyin güvenle silinebileceği.",
-        )));
         let Some((disks, games, leftovers)) = self.storage.data.clone() else {
-            return card.child(widgets::label(self.tr("Measuring…", "Ölçülüyor…")));
+            return style::card()
+                .p(px(24.))
+                .child(widgets::label(self.tr("Measuring…", "Ölçülüyor…")));
         };
-        for d in &disks {
+        // The games' disk on top, as a bar of games and other files.
+        let games_dir = self.global.games_dir();
+        let main = disks
+            .iter()
+            .filter(|d| games_dir.starts_with(&d.mount))
+            .max_by_key(|d| d.mount.as_os_str().len())
+            .or(disks.first())
+            .cloned();
+        let line = pal::glass_spec().border;
+        let mut card = style::card().flex().flex_col().px(px(24.)).py(px(20.)).gap(px(14.));
+        if let Some(d) = &main {
             let used = d.size.saturating_sub(d.free);
-            let frac = if d.size > 0 {
-                used as f32 / d.size as f32
-            } else {
-                0.
-            };
-            card = card.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_sm()
-                            .child(d.mount.display().to_string())
-                            .child(div().text_color(pal::muted()).child(format!(
-                                "{} {} / {}",
-                                storage::human(d.free),
-                                self.tr("free of", "boş, toplam"),
-                                storage::human(d.size)
-                            ))),
-                    )
-                    .child(
-                        div()
-                            .h(px(10.))
-                            .rounded_full()
-                            .bg(pal::text().opacity(0.08))
-                            .child(div().h_full().rounded_full().w(gpui::relative(frac)).bg(
-                                if frac > 0.9 {
-                                    pal::danger()
+            let on_disk: u64 = games
+                .iter()
+                .filter(|(_, dir, _)| dir.starts_with(&d.mount))
+                .map(|(_, _, b)| *b)
+                .sum::<u64>()
+                .min(used);
+            let other = used - on_disk;
+            let total = d.size.max(1) as f32;
+            let tr = self.global.language == arkor_core::Language::Tr;
+            card = card
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(pal::text())
+                                .child(if tr {
+                                    format!("{} kullanılıyor", storage::human(used))
                                 } else {
-                                    pal::accent()
-                                },
-                            )),
-                    ),
-            );
+                                    format!("{} used", storage::human(used))
+                                }),
+                        )
+                        .child(div().text_sm().text_color(pal::muted()).child(format!(
+                            "{} {}  /  {}",
+                            storage::human(d.free),
+                            self.tr("free", "boş"),
+                            storage::human(d.size)
+                        ))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .h(px(10.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(pal::text().opacity(0.08))
+                        .child(div().h_full().w(gpui::relative(on_disk as f32 / total)).bg(
+                            if used as f32 / total > 0.9 { pal::danger() } else { pal::accent() },
+                        ))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(other as f32 / total))
+                                .bg(pal::muted().opacity(0.6)),
+                        ),
+                )
+                .child(div().text_sm().text_color(pal::muted()).child(format!(
+                    "{} {}  ·  {} {}",
+                    self.tr("Games", "Oyunlar"),
+                    storage::human(on_disk),
+                    self.tr("Other files", "Diğer dosyalar"),
+                    storage::human(other)
+                )));
+        }
+        card = card.child(
+            div().border_t_1().border_color(line).child(style::row(
+                self.tr("Install folder", "Kurulum klasörü"),
+                games_dir.display().to_string(),
+                Some(
+                    style::go_button("st-folder", self.tr("Settings", "Ayarlar"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("settings#general"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )),
+        );
+        // Other disks, one line each.
+        for d in disks.iter().filter(|d| Some(&d.mount) != main.as_ref().map(|m| &m.mount)) {
+            card = card.child(div().border_t_1().border_color(line).child(style::row(
+                d.mount.display().to_string(),
+                format!(
+                    "{} {}  /  {}",
+                    storage::human(d.free),
+                    self.tr("free", "boş"),
+                    storage::human(d.size)
+                ),
+                None,
+            )));
         }
         if !games.is_empty() {
             let biggest = games[0].2.max(1);
-            card = card.child(widgets::subheading(self.tr("Games", "Oyunlar")));
+            card = card.child(
+                div()
+                    .border_t_1()
+                    .border_color(line)
+                    .pt(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.tr("Games by size", "Boyutlarına göre oyunlar")),
+            );
             for (name, dir, bytes) in games.iter().take(15) {
                 let dir = dir.clone();
                 card = card.child(
@@ -143,14 +220,19 @@ impl Library {
                 );
             }
         }
-        card = card.child(widgets::subheading(
-            self.tr("Can be deleted", "Silinebilir"),
-        ));
-        if leftovers.is_empty() {
-            card = card.child(widgets::label(
-                self.tr("Nothing left over.", "Artık bir şey yok."),
-            ));
-        }
+        let left_total: u64 = leftovers.iter().map(|l| l.bytes).sum();
+        card = card.child(div().border_t_1().border_color(line).child(style::row(
+            self.tr("Files no longer used", "Artık kullanılmayan dosyalar"),
+            if leftovers.is_empty() {
+                self.tr("Nothing left over.", "Artık bir şey yok.")
+            } else {
+                self.tr(
+                    "Before deleting, check which game they belonged to.",
+                    "Silmeden önce hangi oyuna ait olduğunu kontrol et.",
+                )
+            },
+            (left_total > 0).then(|| style::tag(storage::human(left_total), pal::accent_light()).into_any_element()),
+        )));
         for (ix, l) in leftovers.into_iter().enumerate() {
             let what = match l.kind {
                 "prefix" => self.tr(
