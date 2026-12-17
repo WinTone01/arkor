@@ -223,10 +223,15 @@ impl Library {
                 .ok()
         });
         match opened {
-            // Reaped when it closes, so it does not linger as a zombie.
+            // Reaped when it closes, so it does not linger as a zombie. A window that gives
+            // up at once (no WebKitGTK, a page it does not open) leaves the user's browser.
             Some(mut child) => {
                 std::thread::spawn(move || {
-                    let _ = child.wait();
+                    let started = std::time::Instant::now();
+                    let failed = child.wait().map(|s| !s.success()).unwrap_or(true);
+                    if failed && started.elapsed() < std::time::Duration::from_secs(5) {
+                        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                    }
                 });
             }
             None => {

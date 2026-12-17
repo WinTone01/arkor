@@ -69,6 +69,23 @@ fn browsable(url: &str) -> bool {
     ]
     .iter()
     .any(|p| url.starts_with(p))
+        || store_site(url).is_some()
+}
+
+/// The stores whose own pages the sidebar opens here: (address, window title).
+const STORE_SITES: [(&str, &str); 4] = [
+    ("https://store.steampowered.com/", "Steam"),
+    ("https://store.epicgames.com/", "Epic Games"),
+    ("https://www.gog.com/", "GOG"),
+    ("https://gaming.amazon.com/", "Amazon Games"),
+];
+
+/// The store whose page `url` is, for the window's title.
+fn store_site(url: &str) -> Option<&'static str> {
+    STORE_SITES
+        .iter()
+        .find(|(prefix, _)| url.starts_with(prefix))
+        .map(|(_, name)| *name)
 }
 
 /// What the mod browser tells Arkor about a page it was sent to; `None`: an ordinary page.
@@ -138,7 +155,7 @@ fn main() {
         "epic" => "Epic Games",
         "gog" => "GOG",
         "amazon" => "Amazon Games",
-        "browse" => "Mods",
+        "browse" => store_site(&url).unwrap_or("Mods"),
         _ => std::process::exit(2),
     };
     let result = std::panic::catch_unwind(|| run(&store, &url, title, console, turkish));
@@ -446,6 +463,11 @@ mod tests {
         assert_eq!(handoff("https://www.nexusmods.com/repo/mods/1"), None);
         assert!(browsable("https://thunderstore.io/c/repo/"));
         assert!(!browsable("https://example.com/"));
+        // The stores' own pages, from the sidebar.
+        assert!(browsable("https://store.steampowered.com/"));
+        assert!(browsable("https://www.gog.com/"));
+        assert_eq!(store_site("https://store.epicgames.com/"), Some("Epic Games"));
+        assert!(!browsable("https://store.steampowered.com.evil.example/"));
     }
 
     #[test]
