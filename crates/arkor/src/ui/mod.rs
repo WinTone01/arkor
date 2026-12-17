@@ -29,7 +29,6 @@ mod emulators;
 mod enhance;
 mod features;
 mod fields;
-mod friends;
 mod game_areas;
 mod game_info;
 mod game_overview;
@@ -114,14 +113,8 @@ enum Selection {
     Stats,
     Shops,
     Game(usize),
-    /// "Other tools": every tool that is not about one game.
-    Tools,
     /// The Settings overview (its parts open `Global`).
     SettingsHome,
-    /// Steam friends who are online.
-    Friends,
-    /// "Required tools": what each feature needs, and whether it is there.
-    Required,
 }
 
 gpui::actions!(arkor, [ToggleHidden]);
@@ -220,8 +213,6 @@ pub struct Library {
     info: game_info::InfoUi,
     info_igdb: Option<bool>,
     stats_ui: stats_page::StatsUi,
-    /// Steam friends (with Steam control on), read every minute while the window is open.
-    friends: friends::FriendsUi,
     /// The command palette (Ctrl+K), when open.
     palette: Option<palette::Palette>,
     /// `--open palette`: open the palette once a window is there.
@@ -335,7 +326,6 @@ impl Library {
             stats_ui: Default::default(),
             palette: None,
             palette_pending: false,
-            friends: Default::default(),
             downloads_hold: None,
             downloads_hold_at: None,
             restore_pending: None,
@@ -573,13 +563,15 @@ impl Library {
         let selection = match target {
             None => return,
             Some("settings") if tab.is_none() => Selection::SettingsHome,
-            Some("tools") => Selection::Tools,
             Some("palette") => {
                 self.palette_pending = true;
                 Selection::Grid
             }
-            Some("friends") => Selection::Friends,
-            Some("required") => Selection::Required,
+            // The former "Other tools" and "Required tools" pages are on Downloads → Tools.
+            Some("tools" | "required") => {
+                self.downloads.tab = downloads_page::DlTab::Tools;
+                Selection::Downloads
+            }
             Some("favorites" | "favourites") => {
                 self.filter.smart = Some(library_views::Smart::Favorites);
                 self.apply_filter();
@@ -879,10 +871,7 @@ impl Library {
                 let _ = ix;
                 self.render_game(window, cx)
             }
-            Some(Selection::Tools) => self.render_tools_hub(cx),
             Some(Selection::SettingsHome) => self.render_settings_hub(cx),
-            Some(Selection::Friends) => self.render_friends_page(cx),
-            Some(Selection::Required) => self.render_required_tools(cx),
         };
         // Pages lay out their parts one under the other, as the page around them does.
         let content = content.flex().flex_col().gap(px(24.));
@@ -1224,7 +1213,6 @@ fn open_main(open: Option<String>, cx: &mut App) -> Option<MainWindow> {
                     std::thread::spawn(arkor_launch::shortcuts::refresh_menu_icons);
                 }
                 lib.sync_now(cx);
-                lib.friends_watch(cx);
                 lib.startup_updates(cx);
                 lib
             })

@@ -305,7 +305,7 @@ fn console_mode_screens() {
     cx.simulate_keystrokes("escape");
     assert_eq!(screen(cx), Screen::Home);
 
-    // Up from the first row: the top bar's buttons; the second one opens the settings.
+    // Up from the first row: the sidebar's search; right reaches Settings at its foot.
     cx.simulate_keystrokes("up up");
     assert_eq!(view.read_with(cx, |l, _| l.console.top), Some(0));
     cx.simulate_keystrokes("right enter");
@@ -537,7 +537,7 @@ fn game_page_search_and_tabs_render() {
             let _ = l.render_mods_page(cx);
         });
     }
-    // Other tools and its Required tools page draw.
+    // The former Other tools and Required tools links open Downloads → Tools.
     for target in ["tools", "required"] {
         view.update(cx, |l, cx| {
             l.open(Some(target));

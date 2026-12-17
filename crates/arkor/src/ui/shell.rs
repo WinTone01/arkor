@@ -113,18 +113,16 @@ pub(super) enum Nav {
     Downloads,
     System,
     Settings,
-    /// The tools used less often (measurements, the computer, backups…).
-    Tools,
-    Friends,
+    /// Settings → Backups and sync, straight from the sidebar.
+    Backups,
 }
 
 impl Library {
-    /// A page reached from "Other tools".
-    pub(super) fn in_tools(&self) -> bool {
-        matches!(
-            self.selection,
-            Some(Selection::Tools | Selection::Required | Selection::Bench)
-        )
+    /// Settings → Backups and sync, which the sidebar's Backups opens.
+    fn in_backups(&self) -> bool {
+        self.selection == Some(Selection::Global)
+            && !self.global_hud_tab
+            && self.settings_tab == super::global_page::SettingsTab::Backups
     }
 
     fn in_library(&self) -> bool {
@@ -140,13 +138,15 @@ impl Library {
             Nav::Downloads => self.selection == Some(Selection::Downloads),
             Nav::Stats => self.selection == Some(Selection::Stats),
             Nav::Emulators => self.selection == Some(Selection::Emulators),
-            Nav::Tools => self.in_tools(),
-            Nav::Friends => self.selection == Some(Selection::Friends),
+            Nav::Bench => self.selection == Some(Selection::Bench),
+            Nav::Backups => self.in_backups(),
             Nav::Protons => self.selection == Some(Selection::Protons),
             Nav::Overlay => self.selection == Some(Selection::Global) && self.global_hud_tab,
             Nav::Settings => {
                 self.selection == Some(Selection::SettingsHome)
-                    || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
+                    || (self.selection == Some(Selection::Global)
+                        && !self.global_hud_tab
+                        && !self.in_backups())
             }
             _ => false,
         }
@@ -169,8 +169,10 @@ impl Library {
             Nav::Bench => Selection::Bench,
             Nav::Downloads => Selection::Downloads,
             Nav::System => Selection::System,
-            Nav::Tools => Selection::Tools,
-            Nav::Friends => Selection::Friends,
+            Nav::Backups => {
+                self.open_settings(super::global_page::SettingsTab::Backups, cx);
+                return;
+            }
             Nav::Settings => Selection::SettingsHome,
             Nav::Overlay => Selection::Global,
         };
@@ -208,8 +210,7 @@ impl Library {
             Nav::Downloads => self.tr("Downloads", "İndirmeler"),
             Nav::System => self.tr("My computer", "Bilgisayarım"),
             Nav::Settings => self.tr("Settings", "Ayarlar"),
-            Nav::Tools => self.tr("Other tools", "Diğer araçlar"),
-            Nav::Friends => self.tr("Friends", "Arkadaşlar"),
+            Nav::Backups => self.tr("Backups", "Yedekler"),
         }
     }
 
@@ -296,7 +297,7 @@ impl Library {
     }
 
     /// The name shown at the foot of the sidebar: Steam's for this computer, or the user's.
-    fn user_name(&self) -> String {
+    pub(super) fn user_name(&self) -> String {
         std::env::var("USER")
             .ok()
             .filter(|u| !u.is_empty())
@@ -348,7 +349,6 @@ impl Library {
             .child(self.nav_item(Nav::Library, "library-big", Some(all), cx))
             .child(self.nav_item(Nav::Downloads, "download", Some(downloading), cx))
             .child(self.nav_item(Nav::Stats, "clock", None, cx))
-            .child(self.nav_item(Nav::Friends, "users", None, cx))
             .child(self.nav_item(Nav::Emulators, "joystick", None, cx));
         // The tools, console mode and the last played games; it grows so that Settings stays
         // at the foot when there is room.
@@ -359,7 +359,8 @@ impl Library {
             .gap(px(4.))
             .child(self.nav_item(Nav::Protons, "layers", None, cx))
             .child(self.nav_item(Nav::Overlay, "gauge", None, cx))
-            .child(self.nav_item(Nav::Tools, "ellipsis", None, cx));
+            .child(self.nav_item(Nav::Bench, "chart-column", None, cx))
+            .child(self.nav_item(Nav::Backups, "archive", None, cx));
         mid = mid.child(
             Self::side_row(
                 "to-console",
@@ -498,10 +499,9 @@ impl Library {
             .child(foot)
     }
 
-    /// The foot of the sidebar: who uses Arkor, and whether Steam's friends are reachable.
+    /// The foot of the sidebar: who uses Arkor on this computer.
     fn render_user_row(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let name = self.user_name();
-        let online = !self.friends_list_empty();
         let initial = name
             .chars()
             .next()
@@ -551,16 +551,8 @@ impl Library {
                         div()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(if online {
-                                pal::success()
-                            } else {
-                                pal::muted()
-                            })
-                            .child(if online {
-                                self.tr("Online", "Çevrimiçi")
-                            } else {
-                                self.tr("On this computer", "Bu bilgisayarda")
-                            }),
+                            .text_color(pal::muted())
+                            .child(self.tr("On this computer", "Bu bilgisayarda")),
                     ),
             )
     }

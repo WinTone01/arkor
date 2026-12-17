@@ -11,7 +11,7 @@ use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px};
 use super::Library;
 use super::console::Opt;
 use super::console::Value;
-use super::style::pal;
+use super::style::cpal;
 use super::synth::Cue;
 
 /// Minutes of no input after which the desktop may lock or sleep again.
@@ -329,7 +329,7 @@ impl Library {
                 .flex()
                 .items_center()
                 .gap(px(8. * u))
-                .child(super::style::icon(icon, 20. * u, pal::text_soft()))
+                .child(super::style::icon(icon, 20. * u, cpal::text_soft()))
                 .child(text)
         };
         if let Some(e) = arkor_launch::progress::list().iter().find(|e| !e.external) {
@@ -373,13 +373,13 @@ impl Library {
                                 .text_size(px(180. * u))
                                 .line_height(px(180. * u))
                                 .font_weight(FontWeight::LIGHT)
-                                .text_color(pal::text())
+                                .text_color(cpal::text())
                                 .child(super::console_view::clock()),
                         )
                         .child(
                             div()
                                 .text_size(px(32. * u))
-                                .text_color(pal::text_soft())
+                                .text_color(cpal::text_soft())
                                 .child(self.today()),
                         )
                         // The game the picture is of, as a small card.
@@ -434,7 +434,7 @@ impl Library {
                         .top(px(48. * u))
                         .opacity(shown)
                         .text_size(px(19. * u))
-                        .text_color(pal::text_soft()),
+                        .text_color(cpal::text_soft()),
                 )
                 .child(
                     div()
@@ -446,7 +446,7 @@ impl Library {
                         .items_center()
                         .gap(px(10. * u))
                         .text_size(px(20. * u))
-                        .text_color(pal::text_soft())
+                        .text_color(cpal::text_soft())
                         .child(
                             div()
                                 .h(px(32. * u))
@@ -461,7 +461,7 @@ impl Library {
                                 .border_color(super::style::cpal::glass_line())
                                 .text_size(px(17. * u))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(pal::text())
+                                .text_color(cpal::text())
                                 .child(if pad {
                                     self.pad_kind().glyph("A")
                                 } else {

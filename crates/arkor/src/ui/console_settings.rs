@@ -133,21 +133,22 @@ pub(super) enum AppCat {
 }
 
 impl AppCat {
+    /// Arkor itself, then the games, then this device (as the desktop groups them).
     pub(super) const ALL: [AppCat; 15] = [
         AppCat::Arkor,
         AppCat::General,
-        AppCat::Network,
-        AppCat::Bluetooth,
-        AppCat::Controllers,
-        AppCat::Sound,
-        AppCat::Display,
-        AppCat::Power,
         AppCat::Looks,
         AppCat::Games,
         AppCat::Emulators,
         AppCat::Proton,
         AppCat::Stores,
         AppCat::Tools,
+        AppCat::Controllers,
+        AppCat::Network,
+        AppCat::Bluetooth,
+        AppCat::Sound,
+        AppCat::Display,
+        AppCat::Power,
         AppCat::System,
     ];
 }
@@ -874,15 +875,18 @@ impl Library {
 
     pub(super) fn game_cat_title(&self, c: GameCat) -> (&'static str, &'static str) {
         match c {
-            GameCat::Smooth => ("zap", self.tr("Smoother & faster", "Daha akıcı ve hızlı")),
+            GameCat::Smooth => (
+                "zap",
+                self.tr("Performance and smoothness", "Performans ve akıcılık"),
+            ),
             GameCat::Picture => ("palette", self.tr("Picture", "Görüntü")),
             GameCat::Overlay => (
                 "gauge",
                 self.tr("Performance overlay", "Performans göstergesi"),
             ),
             GameCat::Compatibility => ("wine", self.tr("Compatibility", "Uyumluluk")),
-            GameCat::Starting => ("terminal", self.tr("Starting", "Başlatma")),
-            GameCat::Game => ("gamepad-2", self.tr("Game", "Oyun")),
+            GameCat::Starting => ("terminal", self.tr("Launch", "Başlatma")),
+            GameCat::Game => ("gamepad-2", self.tr("Game and files", "Oyun ve dosyalar")),
         }
     }
 
@@ -940,7 +944,7 @@ impl Library {
             vec![Item::line(
                 Act::Screen(Screen::Trouble(id.to_string())),
                 "stethoscope",
-                self.tr("It does not start?", "Açılmıyor mu?"),
+                self.tr("Help: it does not start", "Yardım: açılmıyor"),
                 Value::None,
             )],
         ));

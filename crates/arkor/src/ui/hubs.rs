@@ -1,4 +1,4 @@
-//! Overview pages made of cards: "Other tools" and the Settings overview. Each card opens
+//! The Settings overview, made of cards, and the links back above pages. Each card opens
 //! one page; nothing is set here, so every option stays where it was, one click further.
 
 use gpui::prelude::FluentBuilder;
@@ -12,9 +12,7 @@ use super::{Library, Selection};
 /// Where a card leads.
 #[derive(Clone, Copy)]
 enum Goes {
-    Nav(Nav),
     Settings(SettingsTab),
-    RequiredTools,
 }
 
 impl Library {
@@ -24,14 +22,11 @@ impl Library {
         match self.selection? {
             Selection::Global if self.global_hud_tab => None,
             Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
-            Selection::Bench | Selection::Required => {
-                Some((self.nav_title(Nav::Tools), Nav::Tools))
-            }
-            Selection::Protons | Selection::Friends | Selection::System => None,
+            Selection::Bench | Selection::Protons | Selection::System => None,
             Selection::Shops => Some(library),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
-            Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {
+            Selection::SettingsHome | Selection::Downloads | Selection::Add => {
                 Some(library)
             }
             Selection::Grid
@@ -118,11 +113,8 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.hub_card_with(id, icon, title, note, cx)
-            .on_click(cx.listener(move |this, _, w, cx| match goes {
-                Goes::Nav(Nav::Library) => this.toggle_console(w, cx),
-                Goes::Nav(nav) => this.go(nav, cx),
+            .on_click(cx.listener(move |this, _, _, cx| match goes {
                 Goes::Settings(tab) => this.open_settings(tab, cx),
-                Goes::RequiredTools => this.select(Selection::Required, cx),
             }))
     }
 
@@ -179,11 +171,6 @@ impl Library {
             )
     }
 
-    /// Cards three to a row (two, then one, as the window narrows).
-    pub(super) fn hub_grid(&self, cards: Vec<gpui::AnyElement>) -> Div {
-        self.hub_grid_max(cards, 3)
-    }
-
     /// Cards `cols` to a row on a window wide enough, every card the same width.
     fn hub_grid_cols(&self, cards: Vec<gpui::AnyElement>, cols: usize) -> Div {
         let per_row = if self.viewport_w >= 860. { cols } else { 1 };
@@ -233,60 +220,6 @@ impl Library {
         grid
     }
 
-    pub(super) fn render_tools_hub(&mut self, cx: &mut Context<Self>) -> Div {
-        // The tools used less often; the others are in the sidebar.
-        let entries: Vec<(&'static str, Goes, &'static str, &'static str)> = vec![
-            (
-                "sliders-horizontal",
-                Goes::Nav(Nav::Bench),
-                self.nav_title(Nav::Bench),
-                self.tr("Compare the results", "Sonuçları karşılaştır"),
-            ),
-            (
-                "check",
-                Goes::RequiredTools,
-                self.tr("Required tools", "Gereken araçlar"),
-                self.tr("Check what is missing", "Eksikleri kontrol et"),
-            ),
-            (
-                "folder-open",
-                Goes::Settings(SettingsTab::Backups),
-                self.tr("Backups", "Yedekler"),
-                self.tr("Keep my saves safe", "Kayıtlarımı koru"),
-            ),
-        ];
-        let mut cards = Vec::new();
-        for (ix, (icon, goes, title, note)) in entries.into_iter().enumerate() {
-            cards.push(
-                self.hub_card(("tool-card", ix), icon, title, note, goes, cx)
-                    .into_any_element(),
-            );
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(style::page_head(
-                self.nav_title(Nav::Tools),
-                self.tr(
-                    "Tools you need now and then: measurements, checks and backups.",
-                    "Ara sıra gereken araçlar: ölçümler, denetimler ve yedekler.",
-                ),
-                None,
-            ))
-            .child(self.hub_grid(cards))
-            .child(
-                div().flex().child(
-                    style::icon_label_button(
-                        "tools-console",
-                        "gamepad-2",
-                        self.tr("Switch to console mode", "Konsol moduna geç"),
-                        true,
-                    )
-                    .on_click(cx.listener(|this, _, w, cx| this.toggle_console(w, cx))),
-                ),
-            )
-    }
 
     pub(super) fn render_settings_hub(&mut self, cx: &mut Context<Self>) -> Div {
         let update = self.app_update.available.is_some();

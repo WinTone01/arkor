@@ -2072,8 +2072,8 @@ impl Library {
                     None => "…".into(),
                     Some(_) => self
                         .tr(
-                            "sign in on the desktop: Tools → Emulators",
-                            "masaüstünden giriş yap: Araçlar → Emülatörler",
+                            "sign in on the desktop",
+                            "masaüstünden giriş yap",
                         )
                         .into(),
                 }),

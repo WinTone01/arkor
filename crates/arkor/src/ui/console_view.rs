@@ -18,6 +18,15 @@ use super::style::{self, cpal, pal};
 use super::{Library, downloads_page, gamepad};
 use arkor_launch::shops::Shop;
 
+/// The sidebar's width and its inner margin, in points at 1080p.
+const SIDE_W: f32 = 330.;
+const SIDE_PAD: f32 = 22.;
+
+/// The spotlight home's card: most of the room beside the sidebar, its grid in the rest.
+fn spot_card_w(vw: f32, u: f32) -> f32 {
+    ((vw - (SIDE_W + 64. + 80. + 40.) * u) * 0.66).min(1130. * u)
+}
+
 /// How much bigger the focused item is.
 const GROW: f32 = 0.07;
 const FOCUS_TIME: f32 = 0.15;
@@ -53,6 +62,11 @@ struct Frame {
 const LINE_COL: usize = 1_000_000;
 
 impl Frame {
+    /// The room right of the content.
+    fn right(&self) -> f32 {
+        self.vw - self.margin - self.width
+    }
+
     /// One tile of a grid, and the gap between two.
     fn tile(&self, cols: usize) -> (f32, f32) {
         let gap = if self.tight { 14. } else { 26. } * self.u;
@@ -154,8 +168,9 @@ impl Library {
             vw,
             vh,
             u,
-            margin: 96. * u,
-            width: vw - 192. * u,
+            // Beside the sidebar.
+            margin: (SIDE_W + 64.) * u,
+            width: vw - (SIDE_W + 64. + 80.) * u,
             ease: if still { 1. } else { 1. - (-dt * 13.).exp() },
             still,
             scale: self.console_theme().cover_scale as f32 / 100.,
@@ -169,10 +184,10 @@ impl Library {
         // The spotlight's grid of four at the right of its card.
         let spot_grid = home && style == HomeStyle::Spotlight;
         let bf = if spot_grid {
-            let left = (96. + 1130. + 40.) * u;
+            let left = (SIDE_W + 64. + 40.) * u + spot_card_w(vw, u);
             Frame {
                 margin: left,
-                width: (vw - left - 96. * u).max(200. * u),
+                width: (vw - left - 80. * u).max(200. * u),
                 tight: true,
                 ..f
             }
@@ -272,6 +287,7 @@ impl Library {
             150. * u
         };
         let side = self.console_side(&item, f, cx);
+        let heading = self.console_heading(&rows, f);
         let body = match (self.console.screen(), self.shops_preparing()) {
             (Screen::Stores, Some((done, total))) => div()
                 .absolute()
@@ -301,9 +317,9 @@ impl Library {
             Some(false) => self.console.intro_covers = true,
             _ => {}
         }
-        let logo = 48. * u;
+        let logo = 52. * u;
         let intro =
-            self.render_console_intro((vw, vh), (f.margin + logo / 2., self.logo_y(u), logo), cx);
+            self.render_console_intro((vw, vh), (self.logo_x(u), self.logo_y(u), logo), cx);
         let over = self.console_overlay_view(f, cx);
         // A sheet over the screen: what is under it steps far back.
         let veiled = over.is_some() && !matches!(self.console.overlay, Some(Overlay::Picture(_)));
@@ -345,6 +361,7 @@ impl Library {
                             .inset_0()
                             .top(px(26. * u * (1. - entered)))
                             .children(spot)
+                            .children(heading)
                             .children(side)
                             .child(body),
                     ),
@@ -355,7 +372,7 @@ impl Library {
             .child(self.console_footer(&item, f, cx))
             .children(launching)
             .children(intro)
-            .children(self.idle_view(vw, vh, u, f.margin))
+            .children(self.idle_view(vw, vh, u, 96. * u))
     }
 
     /// The quick menu: a panel at the side, the game (as it was) softened beside it; a click
@@ -933,8 +950,8 @@ impl Library {
                         .rounded(px(28. * u))
                         .overflow_hidden()
                         .border_1()
-                        .border_color(pal::border_strong())
-                        .bg(pal::bg())
+                        .border_color(cpal::glass_line())
+                        .bg(cpal::glass_dark())
                         .flex()
                         .flex_col()
                         .items_center()
@@ -988,7 +1005,7 @@ impl Library {
                                     d.child(
                                         div()
                                             .text_size(px(22. * u))
-                                            .text_color(pal::muted())
+                                            .text_color(cpal::muted())
                                             .child(text),
                                     )
                                 })
@@ -1211,123 +1228,349 @@ impl Library {
     // ---- The top and the bottom ----
 
     /// The middle of the logo at the top (the tabs beside it are a little taller).
-    fn logo_y(&self, u: f32) -> f32 {
-        40. * u + 10. * u + 25. * u * 1.618 / 2.
+    /// The title over a tab's page, as on the desktop, and on Downloads with nothing
+    /// downloading, a note where the list would be.
+    fn console_heading(&self, rows: &[Row], f: Frame) -> Option<Div> {
+        let u = f.u;
+        let (title, count) = match self.console.screen() {
+            Screen::Library => (self.tr("My games", "Oyunlarım"), Some(self.owned_total())),
+            Screen::Stores => (self.tr("Stores", "Mağazalar"), None),
+            Screen::Downloads => (self.tr("Downloads", "İndirmeler"), None),
+            _ => return None,
+        };
+        let mut out = div().absolute().inset_0().child(
+            div()
+                .absolute()
+                .left(px(f.margin))
+                .top(px(34. * u))
+                .flex()
+                .items_center()
+                .gap(px(16. * u))
+                .child(
+                    div()
+                        .text_size(px(44. * u))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(cpal::text())
+                        .child(title),
+                )
+                .children(count.map(|n| {
+                    div()
+                        .px(px(12. * u))
+                        .py(px(4. * u))
+                        .rounded(px(10. * u))
+                        .bg(cpal::glass_hi())
+                        .text_size(px(20. * u))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cpal::text_soft())
+                        .child(n.to_string())
+                })),
+        );
+        if self.console.screen() == Screen::Downloads && updates_start(rows) == Some(0) {
+            out = out.child(
+                div()
+                    .absolute()
+                    .left(px(f.margin))
+                    .top(px(128. * u))
+                    .w(px(f.width - 628. * u))
+                    .h(px(360. * u))
+                    .rounded(px(f.corners * u))
+                    .bg(cpal::glass())
+                    .border_1()
+                    .border_color(cpal::glass_line())
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(14. * u))
+                    .child(
+                        div()
+                            .size(px(84. * u))
+                            .rounded_full()
+                            .bg(pal::accent().opacity(0.22))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(style::icon("download", 38. * u, pal::accent_light())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(30. * u))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.tr("Nothing is downloading", "Şu an bir şey inmiyor")),
+                    )
+                    .child(div().text_size(px(21. * u)).text_color(cpal::muted()).child(self.tr(
+                        "Games and tools show here while they download.",
+                        "Oyunlar ve araçlar inerken burada görünür.",
+                    ))),
+            );
+        }
+        Some(out)
     }
 
+    /// Where the sidebar's logo stands (the start-up animation lands on it).
+    fn logo_y(&self, u: f32) -> f32 {
+        40. * u + 26. * u
+    }
+
+    /// The sidebar's logo, from the left edge.
+    fn logo_x(&self, u: f32) -> f32 {
+        SIDE_PAD * u + 26. * u
+    }
+
+    /// The sidebar, as on the desktop: the logo, search and the tabs at the top, the last
+    /// played games in the middle, Settings and who plays at the foot.
     fn console_top(&self, f: Frame, cx: &mut Context<Self>) -> Div {
         let u = f.u;
         let tab = self.console.tab();
-        // The tabs are words; the chosen one is white with a short line under it.
-        let mut tabs = div().flex().items_start().gap(px(36. * u));
-        for (ix, screen) in Screen::TABS.into_iter().enumerate() {
-            let label = match screen {
-                Screen::Home => self.tr("Home", "Ana sayfa"),
-                Screen::Library => self.tr("Library", "Kütüphane"),
-                Screen::Stores => self.tr("Stores", "Mağazalar"),
-                Screen::Downloads => self.tr("Downloads", "İndirilenler"),
-                _ => self.tr("Settings", "Ayarlar"),
-            };
-            let on = tab == screen;
-            tabs = tabs.child(
-                div()
-                    .id(("console-tab", ix))
-                    .flex()
-                    .flex_col()
-                    // The short line sits under the middle of the word, as in the design.
-                    .items_center()
-                    .gap(px(6. * u))
-                    .text_size(px(28. * u))
-                    .font_weight(if on {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .cursor_pointer()
-                    .text_color(if on { cpal::text() } else { cpal::muted() })
-                    .when(!on, |d| d.hover(|h| h.text_color(cpal::text_soft())))
-                    .child(label)
-                    .child(div().w(px(28. * u)).h(px(3. * u)).rounded_full().bg(if on {
-                        cpal::text()
-                    } else {
-                        gpui::transparent_black()
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shops.game = None;
-                        this.console_open(screen.clone(), cx)
-                    })),
-            );
-        }
-        // A round glass button; white when the focus is up on it.
         let top = self.console.top;
-        let round = |id: &'static str, icon: &'static str, n: usize| {
-            let focused = top == Some(n);
+        let hint = |pad: &'static str, key: &'static str| {
+            self.console_glyph(if self.console.pad { pad } else { key }, f)
+        };
+        // One line of the sidebar: an icon, its name, a count; the chosen one tinted.
+        let line = |id: (&'static str, usize),
+                    icon: &'static str,
+                    label: String,
+                    on: bool,
+                    focused: bool,
+                    count: Option<String>| {
             div()
                 .id(id)
-                .size(px(52. * u))
+                .h(px(62. * u))
+                .px(px(18. * u))
                 .flex()
+                .flex_none()
                 .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
+                .gap(px(16. * u))
+                .rounded(px(16. * u))
                 .cursor_pointer()
+                .text_size(px(24. * u))
+                .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .map(|d| {
                     if focused {
-                        d.bg(cpal::focus())
-                            .border_color(gpui::transparent_black())
-                            .shadow(vec![BoxShadow {
-                                color: cpal::focus().opacity(0.3),
-                                offset: point(px(0.), px(0.)),
-                                blur_radius: px(24. * u),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }])
+                        d.bg(cpal::focus()).text_color(cpal::on_focus())
+                    } else if on {
+                        d.bg(pal::accent().opacity(0.30)).text_color(cpal::text())
                     } else {
-                        d.bg(cpal::glass())
-                            .border_color(cpal::glass_line())
+                        d.text_color(cpal::text_soft())
                             .hover(|h| h.bg(cpal::glass_hi()))
                     }
                 })
                 .child(style::icon(
                     icon,
-                    22. * u,
+                    26. * u,
                     if focused {
                         cpal::on_focus()
+                    } else if on {
+                        pal::accent_light()
                     } else {
-                        cpal::text()
+                        cpal::muted()
                     },
                 ))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(count.map(|c| {
+                    div()
+                        .px(px(10. * u))
+                        .py(px(2. * u))
+                        .rounded_full()
+                        .text_size(px(18. * u))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .bg(if focused {
+                            cpal::on_focus().opacity(0.12)
+                        } else {
+                            cpal::glass_hi()
+                        })
+                        .child(c)
+                }))
         };
-        let mut right = div()
+        let head = div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(18. * u))
-            .text_size(px(23. * u))
-            .text_color(cpal::text_soft())
+            .gap(px(14. * u))
+            .h(px(52. * u))
+            .px(px(8. * u))
             .child(
-                round("console-find", "search", 0).on_click(cx.listener(|this, _, w, cx| {
-                    this.console.pad = false;
-                    this.nav(Nav::Search, w, cx)
-                })),
+                // The start-up animation brings it.
+                div()
+                    .opacity(if self.console.intro.is_some() { 0. } else { 1. })
+                    .child(style::logo(52. * u)),
             )
             .child(
-                round("console-settings", "settings", 1).on_click(cx.listener(|this, _, _, cx| {
-                    this.shops.game = None;
-                    this.console_open(Screen::Settings, cx)
-                })),
+                div()
+                    .flex_1()
+                    .text_size(px(34. * u))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cpal::text())
+                    .child("Arkor"),
+            )
+            .child(
+                div()
+                    .text_size(px(22. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cpal::text_soft())
+                    .child(clock()),
             );
-        // A newer Arkor.
+        // Search, as the desktop's field; up from the first row reaches it.
+        let finding = top == Some(0);
+        let search = div()
+            .id("console-find")
+            .h(px(58. * u))
+            .px(px(18. * u))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12. * u))
+            .rounded(px(16. * u))
+            .border_1()
+            .cursor_pointer()
+            .text_size(px(22. * u))
+            .map(|d| {
+                if finding {
+                    d.bg(cpal::focus())
+                        .border_color(gpui::transparent_black())
+                        .text_color(cpal::on_focus())
+                } else {
+                    d.bg(cpal::glass())
+                        .border_color(cpal::glass_line())
+                        .text_color(cpal::muted())
+                        .hover(|h| h.bg(cpal::glass_hi()))
+                }
+            })
+            .child(style::icon(
+                "search",
+                22. * u,
+                if finding { cpal::on_focus() } else { cpal::muted() },
+            ))
+            .child(div().flex_1().child(self.tr("Search", "Ara")))
+            .child(hint("Y", "Ctrl F").opacity(0.85))
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.console.pad = false;
+                this.nav(Nav::Search, w, cx)
+            }));
+        // The tabs, LB and RB moving between them.
+        let all = self.owned_total();
+        let downloading = arkor_launch::progress::list().len();
+        let mut tabs = div().flex().flex_col().flex_none().gap(px(6. * u)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(12. * u))
+                .pb(px(6. * u))
+                .child(
+                    div()
+                        .text_size(px(16. * u))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cpal::muted())
+                        .child(self.tr("MENU", "MENÜ")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(6. * u))
+                        .opacity(0.8)
+                        .child(hint("LB", "⇧Tab"))
+                        .child(hint("RB", "Tab")),
+                ),
+        );
+        for (ix, screen) in Screen::TABS.into_iter().enumerate() {
+            let (icon, label, count) = match screen {
+                Screen::Home => ("house", self.tr("Home", "Ana sayfa"), None),
+                Screen::Library => (
+                    "library-big",
+                    self.tr("My games", "Oyunlarım"),
+                    Some(all.to_string()),
+                ),
+                Screen::Stores => ("store", self.tr("Stores", "Mağazalar"), None),
+                Screen::Downloads => (
+                    "download",
+                    self.tr("Downloads", "İndirmeler"),
+                    (downloading > 0).then(|| downloading.to_string()),
+                ),
+                // Settings sit at the foot, as on the desktop.
+                _ => continue,
+            };
+            let on = tab == screen;
+            tabs = tabs.child(
+                line(("console-tab", ix), icon, label.to_string(), on, false, count).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.shops.game = None;
+                        this.console_open(screen.clone(), cx)
+                    }),
+                ),
+            );
+        }
+        // The last played games, a press away.
+        let mut middle = div().flex().flex_col().flex_none().gap(px(4. * u));
+        let recent = self.recent_games();
+        if !recent.is_empty() {
+            middle = middle.child(
+                div()
+                    .px(px(12. * u))
+                    .pt(px(10. * u))
+                    .pb(px(6. * u))
+                    .text_size(px(16. * u))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cpal::muted())
+                    .child(self.tr("CONTINUE PLAYING", "OYNAMAYA DEVAM ET")),
+            );
+            for ix in recent.into_iter().take(3) {
+                let game = &self.games[ix];
+                let id = game.id.to_string();
+                let running = self.running.contains_key(&id);
+                let on = self.console.screen() == Screen::Game(id.clone());
+                middle = middle.child(
+                    div()
+                        .id(("console-recent", ix))
+                        .h(px(58. * u))
+                        .px(px(14. * u))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(14. * u))
+                        .rounded(px(14. * u))
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(pal::accent().opacity(0.30)))
+                        .when(!on, |d| d.hover(|h| h.bg(cpal::glass_hi())))
+                        .child(self.cover_tile(&game.id.id, &game.name, 32. * u, 42. * u))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(21. * u))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cpal::text_soft())
+                                .child(game.name.clone()),
+                        )
+                        .when(running, |d| {
+                            d.child(div().size(px(10. * u)).rounded_full().bg(pal::success()))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.shops.game = None;
+                            this.console_open(Screen::Game(id.clone()), cx)
+                        })),
+                );
+            }
+        }
+        // What is going on: a newer Arkor, a download.
+        let mut status = div().flex().flex_col().flex_none().gap(px(10. * u));
         if let Some(r) = &self.app_update.available
             && !self.app_update.installing
         {
-            right = right.child(
+            status = status.child(
                 div()
                     .id("console-arkor")
+                    .px(px(16. * u))
+                    .py(px(12. * u))
                     .flex()
                     .items_center()
-                    .gap(px(8. * u))
+                    .gap(px(12. * u))
+                    .rounded(px(14. * u))
+                    .bg(pal::accent().opacity(0.22))
                     .cursor_pointer()
-                    .text_color(pal::accent_light())
+                    .text_size(px(20. * u))
+                    .text_color(cpal::text())
                     .child(style::icon("sparkles", 22. * u, pal::accent_light()))
                     .child(format!("Arkor {}", r.version))
                     .on_click(cx.listener(|this, _, w, cx| {
@@ -1335,18 +1578,79 @@ impl Library {
                     })),
             );
         }
-        // What is downloading.
         let active = arkor_launch::progress::list();
         if let Some(e) = active.iter().find(|e| e.fraction().is_some()) {
-            right = right.child(
+            let share = e.fraction().unwrap_or(0.);
+            status = status.child(
                 div()
+                    .id("console-dl")
+                    .px(px(16. * u))
+                    .py(px(12. * u))
                     .flex()
-                    .items_center()
+                    .flex_col()
                     .gap(px(8. * u))
-                    .child(style::icon("download", 22. * u, pal::accent_light()))
-                    .child(self.percent(e.fraction().unwrap_or(0.))),
+                    .rounded(px(14. * u))
+                    .bg(cpal::glass())
+                    .border_1()
+                    .border_color(cpal::glass_line())
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10. * u))
+                            .text_size(px(19. * u))
+                            .child(style::icon("download", 20. * u, pal::accent_light()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(cpal::text_soft())
+                                    .child(e.label.clone()),
+                            )
+                            .child(self.percent(share)),
+                    )
+                    .child(
+                        div()
+                            .h(px(6. * u))
+                            .rounded_full()
+                            .bg(cpal::glass_hi())
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded_full()
+                                    .w(relative(share.clamp(0.02, 1.)))
+                                    .bg(pal::accent()),
+                            ),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shops.game = None;
+                        this.console_open(Screen::Downloads, cx)
+                    })),
             );
         }
+        // The foot: Settings, then who plays, the gamepad's battery and the time.
+        let settings_on = tab == Screen::Settings;
+        let settings = line(
+            ("console-settings", 0),
+            "settings-2",
+            self.tr("Settings", "Ayarlar").to_string(),
+            settings_on,
+            top == Some(1),
+            None,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.shops.game = None;
+            this.console_open(Screen::Settings, cx)
+        }));
+        let name = self.user_name();
+        let initial = name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_default();
+        let mut extras = div().flex().items_center().gap(px(10. * u));
         if let Some(pad) = gamepad::pad()
             && let Some((percent, charging)) = pad.battery
         {
@@ -1361,55 +1665,76 @@ impl Library {
             } else {
                 cpal::text_soft()
             };
-            right = right.child(
-                div()
-                    .h(px(52. * u))
-                    .px(px(18. * u))
-                    .flex()
-                    .items_center()
-                    .gap(px(12. * u))
-                    .rounded_full()
-                    .bg(cpal::glass())
-                    .border_1()
-                    .border_color(cpal::glass_line())
-                    .child(style::icon("gamepad-2", 22. * u, color))
-                    .child(style::icon(icon, 22. * u, color)),
-            );
+            extras = extras.child(style::icon(icon, 22. * u, color));
         }
-        right = right.child(
-            div()
-                .text_size(px(28. * u))
-                .text_color(cpal::text())
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(clock()),
-        );
-        let hint = |pad: &'static str, key: &'static str| {
-            self.console_glyph(if self.console.pad { pad } else { key }, f)
-        };
-        div()
-            .absolute()
-            .top(px(40. * u))
-            .left(px(f.margin))
-            .right(px(f.margin))
+        let user = div()
             .flex()
+            .flex_none()
             .items_center()
-            .justify_between()
+            .gap(px(14. * u))
+            .px(px(10. * u))
             .child(
                 div()
+                    .size(px(46. * u))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(cpal::text())
                     .flex()
                     .items_center()
-                    .gap(px(20. * u))
-                    .child(
-                        // The start-up animation brings it.
-                        div()
-                            .opacity(if self.console.intro.is_some() { 0. } else { 1. })
-                            .child(style::logo(48. * u)),
-                    )
-                    .child(hint("LB", "⇧Tab").opacity(0.8))
-                    .child(tabs)
-                    .child(hint("RB", "Tab").opacity(0.8)),
+                    .justify_center()
+                    .text_size(px(20. * u))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cpal::on_focus())
+                    .child(initial),
             )
-            .child(right)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(21. * u))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cpal::text())
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(17. * u))
+                            .text_color(cpal::muted())
+                            .child(self.tr("On this computer", "Bu bilgisayarda")),
+                    ),
+            )
+            .child(extras);
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(SIDE_W * u))
+            .pt(px(40. * u))
+            .pb(px(30. * u))
+            .px(px(SIDE_PAD * u))
+            .flex()
+            .flex_col()
+            .gap(px(14. * u))
+            .bg(cpal::glass_dark())
+            .border_r_1()
+            .border_color(cpal::glass_line())
+            .child(head)
+            .child(div().h(px(4. * u)).flex_none())
+            .child(search)
+            .child(div().h(px(8. * u)).flex_none())
+            .child(tabs)
+            .child(middle)
+            .child(div().flex_1().min_h_0())
+            .child(status)
+            .child(settings)
+            .child(div().h(px(1.)).flex_none().bg(cpal::glass_line()))
+            .child(user)
     }
 
     /// A button or key as drawn in hints, as in the design's signs: the pad's buttons as
@@ -1676,7 +2001,7 @@ impl Library {
             .absolute()
             .bottom(px(36. * u))
             .left(px(f.margin))
-            .right(px(f.margin))
+            .right(px(f.right()))
             .h(px(56. * u))
             .flex()
             .items_center()
@@ -1855,7 +2180,7 @@ impl Library {
                 .items_center()
                 .justify_center()
                 .text_size(px(28. * u))
-                .text_color(pal::muted())
+                .text_color(cpal::muted())
                 .child(text)
                 .into_any_element();
         }
@@ -1906,7 +2231,7 @@ impl Library {
                 if is_login(r) {
                     y = 104. * u;
                 } else if r.kind == Kind::Grid && ix > 0 && rows[ix - 1].kind != Kind::Grid {
-                    y = if is_login(&rows[ix - 1]) { 192. } else { 150. } * u;
+                    y = if is_login(&rows[ix - 1]) { 206. } else { 150. } * u;
                 }
             }
             // A game's page: its buttons under its title, the quick switches at the bottom.
@@ -2139,9 +2464,9 @@ impl Library {
                     .text_size(px(26. * u))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if glows.iter().any(|g| *g > 0.) {
-                        pal::text()
+                        cpal::text()
                     } else {
-                        pal::muted()
+                        cpal::muted()
                     })
                     .child(title.clone()),
             );
@@ -2216,7 +2541,7 @@ impl Library {
                     // In the settings' right column, like their lines.
                     .left(px(if f.tight && ix == 0 {
                         // In the spotlight's card.
-                        144. * u
+                        (SIDE_W + 64. + 48.) * u
                     } else if side == Side::None {
                         f.margin
                     } else {
@@ -2729,10 +3054,12 @@ impl Library {
             .items_center()
             .justify_between()
             .gap(px(24. * u))
-            .child(div().flex_none().children(search))
+            // The field gives way when the buttons need the room.
+            .child(div().flex_1().min_w(px(260. * u)).flex().children(search))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(px(12. * u))
                     .child(seg)
@@ -2769,7 +3096,8 @@ impl Library {
         };
         div()
             .id(("console-search", row * 1000 + col))
-            .w(px(wide * u))
+            .w_full()
+            .max_w(px(wide * u))
             .h(px(64. * u))
             .pl(px(22. * u))
             .pr(px(12. * u))
@@ -3148,9 +3476,9 @@ impl Library {
                             .h(px(6. * u))
                             .rounded_full()
                             .bg(if focused {
-                                pal::bg().opacity(0.12)
+                                cpal::on_focus().opacity(0.12)
                             } else {
-                                pal::text().opacity(0.12)
+                                cpal::text().opacity(0.12)
                             })
                             .child(
                                 div()
@@ -3172,9 +3500,9 @@ impl Library {
                     .h(px(if card { 8. } else { 5. } * u))
                     .rounded_full()
                     .bg(if focused {
-                        pal::bg().opacity(0.12)
+                        cpal::on_focus().opacity(0.12)
                     } else {
-                        pal::text().opacity(0.12)
+                        cpal::text().opacity(0.12)
                     })
                     .child(
                         div()
@@ -3275,7 +3603,7 @@ impl Library {
                 .child(
                     div()
                         .text_size(px(22. * u))
-                        .text_color(pal::text_soft())
+                        .text_color(cpal::text_soft())
                         .child(self.tr(
                             "It ended right after starting. The end of its log:",
                             "Başladıktan hemen sonra kapandı. Günlüğünün sonu:",
@@ -3287,13 +3615,13 @@ impl Library {
                         .rounded(px(16. * u))
                         .bg(gpui::black().opacity(0.45))
                         .border_1()
-                        .border_color(pal::text().opacity(0.1))
+                        .border_color(cpal::text().opacity(0.1))
                         .flex()
                         .flex_col()
                         .gap(px(4. * u))
                         .font_family("monospace")
                         .text_size(px(17. * u))
-                        .text_color(pal::text_soft())
+                        .text_color(cpal::text_soft())
                         .children(tail.iter().map(|l| div().truncate().child(l.clone()))),
                 );
         }
@@ -3305,8 +3633,8 @@ impl Library {
                 .items_center()
                 .gap(px(8. * u))
                 .text_size(px(20. * u))
-                .text_color(pal::muted())
-                .child(style::icon("hard-drive", 20. * u, pal::muted()));
+                .text_color(cpal::muted())
+                .child(style::icon("hard-drive", 20. * u, cpal::muted()));
             let parts: Vec<String> = dir
                 .components()
                 .filter_map(|c| match c {
@@ -3317,11 +3645,11 @@ impl Library {
             let n = parts.len();
             for (i, p) in parts.into_iter().enumerate() {
                 crumbs = crumbs
-                    .child(style::icon("chevron-right", 16. * u, pal::faint()))
+                    .child(style::icon("chevron-right", 16. * u, cpal::muted()))
                     .child(
                         div()
                             .when(i + 1 == n, |d| {
-                                d.text_color(pal::text()).font_weight(FontWeight::SEMIBOLD)
+                                d.text_color(cpal::text()).font_weight(FontWeight::SEMIBOLD)
                             })
                             .child(p),
                     );
@@ -3369,7 +3697,7 @@ impl Library {
                 list = list.child(
                     div()
                         .pt(px(20. * u))
-                        .text_color(pal::muted())
+                        .text_color(cpal::muted())
                         .child(self.tr("No folders in here", "Burada klasör yok")),
                 );
             }
@@ -3418,7 +3746,7 @@ impl Library {
                 .flex_col()
                 .text_size(px(20. * u))
                 .line_height(px(line))
-                .text_color(pal::text_soft());
+                .text_color(cpal::text_soft());
             // Only what is near; a licence can be very long.
             let mut y = 0.;
             for part in text.split('\n') {
@@ -3718,10 +4046,10 @@ impl Library {
                     .child(style::icon(
                         if secret { "lock" } else { "search" },
                         26. * u,
-                        pal::muted(),
+                        cpal::muted(),
                     ))
                     .child(if empty {
-                        div().text_color(pal::muted()).child(if wifi {
+                        div().text_color(cpal::muted()).child(if wifi {
                             self.tr("The network's password", "Ağın şifresi")
                         } else if secret {
                             self.tr("Administrator password", "Yönetici şifresi")
@@ -5579,85 +5907,75 @@ impl Library {
                 _ => None,
             })
             .collect();
-        let (icon, text) = match shops.as_slice() {
-            [one] => (
-                super::shops_page::shop_icon(*one),
-                match self.global.language {
-                    arkor_core::Language::Tr => format!("{} hesabına giriş yapılmadı", one.name()),
-                    arkor_core::Language::En => format!("Not logged in to {}", one.name()),
-                },
-            ),
-            _ => (
-                "log-in",
-                self.tr(
-                    "Not logged in to these stores",
-                    "Giriş yapılmamış mağazalar",
-                )
-                .to_string(),
-            ),
-        };
-        let mut note = div()
-            .h(px(60. * u))
-            .pl(px(20. * u))
-            .pr(px(10. * u))
-            .flex()
-            .items_center()
-            .gap(px(16. * u))
-            .rounded_full()
-            .bg(cpal::glass())
-            .border_1()
-            .border_color(cpal::glass_line())
-            .child(style::icon(icon, 22. * u, cpal::text_soft()))
-            .child(
-                div()
-                    .text_size(px(20. * u))
-                    .text_color(cpal::text_soft())
-                    .child(text),
-            );
-        let one = shops.len() == 1;
+        // As on the desktop's My games: each store's square mark, its name and a way in.
+        let mut cards = div().flex().gap(px(16. * u)).w(px(f.width));
         for (col, shop) in shops.into_iter().enumerate() {
             let focused = glows[col] > 0.5;
-            let color = if focused {
-                cpal::on_focus()
+            let (fg, soft) = if focused {
+                (cpal::on_focus(), cpal::on_focus().opacity(0.6))
             } else {
-                cpal::text()
+                (cpal::text(), cpal::muted())
             };
             let act = Act::Login(shop);
-            note = note.child(
+            cards = cards.child(
                 div()
                     .id(("console-login", ix * 1000 + col))
-                    .h(px(44. * u))
-                    .px(px(18. * u))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(80. * u))
+                    .px(px(16. * u))
                     .flex()
                     .items_center()
-                    .gap(px(12. * u))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .text_size(px(18. * u))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
+                    .gap(px(14. * u))
+                    .rounded(px(18. * u))
                     .border_1()
+                    .cursor_pointer()
                     .map(|d| {
                         if focused {
                             d.bg(cpal::focus()).border_color(gpui::transparent_black())
                         } else {
-                            d.bg(cpal::glass_hi()).border_color(cpal::glass_line())
+                            d.bg(cpal::glass())
+                                .border_color(cpal::glass_line())
+                                .hover(|h| h.bg(cpal::glass_hi()))
                         }
                     })
-                    .child(style::icon(
-                        if one {
-                            "log-in"
-                        } else {
-                            super::shops_page::shop_icon(shop)
-                        },
-                        18. * u,
-                        color,
-                    ))
-                    .child(if one {
-                        self.tr("Log in", "Giriş yap").to_string()
-                    } else {
-                        shop.short_name().to_string()
-                    })
+                    .child(super::shops_page::shop_mark(shop, 50. * u))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(21. * u))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child(shop.name()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(17. * u))
+                                    .text_color(soft)
+                                    .child(self.tr("Not logged in", "Giriş yapılmadı")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(42. * u))
+                            .px(px(16. * u))
+                            .flex()
+                            .items_center()
+                            .rounded(px(12. * u))
+                            .bg(if focused { pal::accent() } else { pal::accent().opacity(0.85) })
+                            .text_size(px(18. * u))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(gpui::white())
+                            .child(self.tr("Log in", "Giriş yap")),
+                    )
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.console_click(false, (ix, col), act.clone(), w, cx)
                     })),
@@ -5666,9 +5984,9 @@ impl Library {
         div()
             .absolute()
             .left(px(f.margin))
-            .top(px(8. * u))
+            .top(px(4. * u))
             .flex()
-            .child(note)
+            .child(cards)
     }
 
     /// A game's page in the glass look: its buttons under its large title.
@@ -5849,7 +6167,7 @@ impl Library {
             None => (120., 598.),
         };
         let left = if style == Some(HomeStyle::Spotlight) {
-            144.
+            SIDE_W + 64. + 48.
         } else {
             f.margin / u
         };
@@ -5857,7 +6175,13 @@ impl Library {
             .absolute()
             .left(px(left * u))
             .top(px(top * u))
-            .w(px((1040. * u).min(f.width)))
+            .w(px((1040. * u)
+                .min(f.width)
+                .min(if style == Some(HomeStyle::Spotlight) {
+                    spot_card_w(f.vw, u) - 96. * u
+                } else {
+                    f.width
+                })))
             .h(px((bottom - top) * u))
             .flex()
             .flex_col()
@@ -5899,9 +6223,9 @@ impl Library {
         let room = gpui::Hsla::from(gpui::rgb(0x05080d));
         div()
             .absolute()
-            .left(px(96. * u))
+            .left(px(f.margin))
             .top(px(128. * u))
-            .w(px(1130. * u))
+            .w(px(spot_card_w(f.vw, u)))
             .h(px(820. * u))
             .rounded(px(radius))
             .bg(room)
