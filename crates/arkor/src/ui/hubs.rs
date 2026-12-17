@@ -27,7 +27,8 @@ impl Library {
             Selection::Bench | Selection::System | Selection::Required => {
                 Some((self.nav_title(Nav::Tools), Nav::Tools))
             }
-            Selection::Protons | Selection::Friends | Selection::Shops => None,
+            Selection::Protons | Selection::Friends => None,
+            Selection::Shops => Some((self.nav_title(Nav::Settings), Nav::Settings)),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
             Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {

@@ -144,11 +144,10 @@ impl Library {
             Nav::Emulators => self.selection == Some(Selection::Emulators),
             Nav::Tools => self.in_tools(),
             Nav::Friends => self.selection == Some(Selection::Friends),
-            Nav::Shops => self.selection == Some(Selection::Shops),
             Nav::Protons => self.selection == Some(Selection::Protons),
             Nav::Overlay => self.selection == Some(Selection::Global) && self.global_hud_tab,
             Nav::Settings => {
-                self.selection == Some(Selection::SettingsHome)
+                matches!(self.selection, Some(Selection::SettingsHome | Selection::Shops))
                     || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
             }
             _ => false,
@@ -313,9 +312,10 @@ impl Library {
             .iter()
             .filter(|e| e.phase != arkor_launch::progress::Phase::Preparing)
             .count();
-        let mut side = style::panel()
-            .w(px(244.))
-            .h_full()
+        // Everything in the sidebar scrolls together when the window is short.
+        let mut side = div()
+            .w_full()
+            .min_h_full()
             .flex_none()
             .pt(px(24.))
             .pb(px(16.))
@@ -346,26 +346,14 @@ impl Library {
             .child(self.nav_item(Nav::Stats, "clock", None, cx))
             .child(self.nav_item(Nav::Friends, "users", None, cx))
             .child(self.nav_item(Nav::Emulators, "joystick", None, cx));
-        // The tools, console mode and the last played games scroll when the window is short.
+        // The tools, console mode and the last played games; it grows so that Settings stays
+        // at the foot when there is room.
         let mut mid = div()
-            .id("side-middle")
-            .flex_1()
-            .min_h(px(60.))
-            .overflow_y_scroll()
+            .flex_grow(1.)
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(separator())
-            .child(
-                div()
-                    .px(px(13.))
-                    .py(px(7.))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(pal::muted())
-                    .child(self.tr("Tools", "Araçlar")),
-            )
-            .child(self.nav_item(Nav::Shops, "store", None, cx))
             .child(self.nav_item(Nav::Protons, "layers", None, cx))
             .child(self.nav_item(Nav::Overlay, "gauge", None, cx))
             .child(self.nav_item(Nav::Tools, "ellipsis", None, cx));
@@ -480,7 +468,13 @@ impl Library {
             .child(div().h(px(14.)).flex_none())
             .child(self.nav_item(Nav::Settings, "settings-2", None, cx))
             .child(separator());
-        side.child(self.render_user_row(cx))
+        style::panel().w(px(244.)).h_full().flex_none().child(
+            div()
+                .id("sidebar")
+                .size_full()
+                .overflow_y_scroll()
+                .child(side.child(self.render_user_row(cx))),
+        )
     }
 
     /// The foot of the sidebar: who uses Arkor, and whether Steam's friends are reachable.
