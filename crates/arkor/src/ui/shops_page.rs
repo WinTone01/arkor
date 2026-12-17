@@ -110,7 +110,7 @@ impl Library {
                     .text_size(px(32.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(pal::text())
-                    .child(self.tr("Stores", "Mağazalar")),
+                    .child(self.nav_title(super::shell::Nav::Shops)),
             );
         if any_login {
             title = title.child(style::tag(format!("{} {}", shown.len(), self.tr("games", "oyun")), pal::muted()));
@@ -156,9 +156,9 @@ impl Library {
             .gap(px(20.))
             .child(
                 div().flex().child(
-                    style::back_link("shop-back", self.nav_title(super::shell::Nav::Tools))
+                    style::back_link("shop-back", self.nav_title(super::shell::Nav::Settings))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.go(super::shell::Nav::Tools, cx)
+                            this.go(super::shell::Nav::Settings, cx)
                         })),
                 ),
             )

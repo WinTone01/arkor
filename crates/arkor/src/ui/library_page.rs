@@ -278,6 +278,21 @@ impl Library {
                 Self::quiet("lib-group-open", "layout-grid", group)
                     .on_click(cx.listener(|this, _, _, cx| this.open_panel(Some(LibPanel::Group), cx))),
             )
+            .child({
+                let on = self.filter.smart == Some(Smart::Favorites);
+                style::button("lib-favorites", SharedString::default(), on)
+                    .child(style::icon(
+                        "heart",
+                        16.,
+                        if on { pal::on_accent() } else { pal::text() },
+                    ))
+                    .child(self.tr("Favourites", "Favoriler"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter.smart = (!on).then_some(Smart::Favorites);
+                        this.apply_filter();
+                        cx.notify();
+                    }))
+            })
             .child(div().flex_1())
             .child(self.sort_menu(cx))
             .child(self.view_switch(cx));

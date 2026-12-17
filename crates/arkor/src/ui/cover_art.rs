@@ -348,6 +348,19 @@ pub(super) fn paint(
     squeeze: bool,
     window: &mut Window,
 ) {
+    paint_as(path, bounds, radius, animate, squeeze, false, window);
+}
+
+/// As `paint`; `gray` draws it without colour (a game that is not installed).
+pub(super) fn paint_as(
+    path: &Path,
+    bounds: Bounds<Pixels>,
+    radius: f32,
+    animate: bool,
+    squeeze: bool,
+    gray: bool,
+    window: &mut Window,
+) {
     if !window.content_mask().bounds.intersects(&bounds) {
         return;
     }
@@ -385,7 +398,17 @@ pub(super) fn paint(
     } else {
         cover_fit(bounds, px_size.width.0 as f32, px_size.height.0 as f32)
     };
-    let _ = window.paint_image(bounds, place, px(radius).into(), image, 0, false);
+    let _ = window.paint_image(bounds, place, px(radius).into(), image, 0, gray);
+}
+
+/// A cover without colour, still: a game that is owned but not installed.
+pub(super) fn cover_gray(path: PathBuf, radius: f32) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window: &mut Window, _: &mut App| {
+            paint_as(&path, bounds, radius, false, false, true, window);
+        },
+    )
 }
 
 /// A picture behind everything: fills its element, still.

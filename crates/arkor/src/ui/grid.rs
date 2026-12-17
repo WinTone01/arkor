@@ -1,7 +1,7 @@
 //! Library page: search, sorting and filters on top, cover tiles of the matching games below.
 
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::style::{self, pal};
 use super::{Library, cover_art, widgets};
@@ -119,6 +119,8 @@ impl Library {
                 .child(Self::header(self.tr("My games", "Oyunlarım"), ""))
                 .child(self.render_empty_library(cx));
         }
+        // The stores are asked for what is owned (once), for the "Not installed" games.
+        self.shops_opened(cx);
         let top = self.library_top(cx);
         let bar = self.picked_bar(cx);
         let offer = self.render_copies_offer(cx);
@@ -180,10 +182,226 @@ impl Library {
                     .child(tiles),
             );
         }
-        if self.visible.is_empty() {
+        // The store games owned but not installed come after, grey, as in Heroic.
+        let rest = self.owned_rest();
+        if self.visible.is_empty() && rest.is_empty() {
             sections = sections.child(self.no_match());
         }
+        if !rest.is_empty() {
+            let mut tiles = div().flex().flex_wrap().gap_x(px(gap)).gap_y(px(29.));
+            for &(shop, i) in &rest {
+                tiles = tiles.child(self.owned_tile(shop, i, tile_w, cover_h, cx));
+            }
+            sections = sections.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .text_size(px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal::text())
+                                    .child(self.tr("Not installed", "Kurulu değil")),
+                            )
+                            .child(style::tag(rest.len().to_string(), pal::muted()))
+                            .child(div().flex_1())
+                            .child(
+                                style::button("owned-accounts", SharedString::default(), false)
+                                    .gap(px(8.))
+                                    .child(style::icon("link", 15., pal::text()))
+                                    .child(self.tr("Store accounts", "Mağaza hesapları"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.go(super::shell::Nav::Shops, cx)
+                                    })),
+                            ),
+                    )
+                    .child(tiles),
+            );
+        }
         page.child(sections)
+    }
+
+    /// Store games owned but not installed (and not in the library), for the library's own
+    /// filters: none when a filter other than a store's is on.
+    pub(super) fn owned_rest(&self) -> Vec<(arkor_launch::shops::Shop, usize)> {
+        use super::library_views::Smart;
+        use arkor_launch::shops::Shop;
+        let f = &self.filter;
+        if self.lib.picking
+            || f.category.is_some()
+            || f.genre.is_some()
+            || f.status.is_some()
+            || f.only.is_some()
+        {
+            return Vec::new();
+        }
+        let only_shop = match f.smart {
+            None => None,
+            Some(Smart::Steam) => Some(Shop::Steam),
+            Some(Smart::Epic) => Some(Shop::Epic),
+            Some(Smart::Gog) => Some(Shop::Gog),
+            Some(Smart::Amazon) => Some(Shop::Amazon),
+            Some(_) => return Vec::new(),
+        };
+        let needle = self.search_text.trim().to_lowercase();
+        let steam_ids: std::collections::HashSet<&str> = self
+            .library
+            .games
+            .iter()
+            .filter_map(|g| match &g.kind {
+                arkor_core::library::GameKind::Steam { appid } => Some(appid.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut out: Vec<(Shop, usize)> = Vec::new();
+        for shop in Shop::ALL {
+            if only_shop.is_some_and(|s| s != shop) {
+                continue;
+            }
+            for (i, g) in self.shops.owned(shop).iter().enumerate() {
+                let have = self.shops.is_installed(shop, &g.id)
+                    || self.shop_entry(shop, &g.id).is_some()
+                    || (shop == Shop::Steam && steam_ids.contains(g.id.as_str()));
+                if !have && (needle.is_empty() || arkor_core::fuzzy::matches(&needle, &g.title)) {
+                    out.push((shop, i));
+                }
+            }
+        }
+        out.sort_by_cached_key(|(s, i)| self.shops.owned(*s)[*i].title.to_lowercase());
+        out
+    }
+
+    /// An owned store game that is not installed: its cover without colour, its name, the
+    /// store, and a button to install it (the store game's window).
+    fn owned_tile(
+        &mut self,
+        shop: arkor_launch::shops::Shop,
+        i: usize,
+        tile_w: f32,
+        cover_h: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(game) = self.shops.owned(shop).get(i).cloned() else {
+            return div().into_any_element();
+        };
+        let job = self.shop_job(shop, &game.id);
+        let art: gpui::AnyElement = match self.shop_cover(shop, &game.id, cx) {
+            Some(path) => super::cover_art::cover_gray(path, 12.)
+                .w(px(tile_w))
+                .h(px(cover_h))
+                .into_any_element(),
+            None => div()
+                .w(px(tile_w))
+                .h(px(cover_h))
+                .rounded(px(12.))
+                .bg(pal::raised())
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_3()
+                .text_center()
+                .text_color(pal::muted())
+                .child(game.title.clone())
+                .into_any_element(),
+        };
+        let meta: SharedString = match &job {
+            Some((_, Some(f))) => format!("{}  ·  %{}", shop.name(), (f * 100.).round() as u32).into(),
+            Some((_, None)) => format!("{}  ·  {}", shop.name(), self.tr("In queue", "Sırada")).into(),
+            None => format!("{}  ·  {}", shop.name(), self.tr("Not installed", "Kurulu değil")).into(),
+        };
+        let id = game.id.clone();
+        let hover_id = game.id.clone();
+        let open_id = game.id.clone();
+        div()
+            .id((shop.key(), i))
+            .w(px(tile_w))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .cursor_pointer()
+            .group("owned")
+            .child(
+                div()
+                    .relative()
+                    .rounded(px(12.))
+                    .opacity(0.8)
+                    .group_hover("owned", |s| s.opacity(1.))
+                    .child(art)
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(12.))
+                            .border_2()
+                            .border_color(gpui::transparent_black())
+                            .group_hover("owned", |s| s.border_color(pal::accent().opacity(0.7))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal::muted())
+                                    .child(game.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .text_color(pal::faint())
+                                    .child(meta),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("owned-get", i))
+                            .size(px(32.))
+                            .flex_none()
+                            .rounded_full()
+                            .border(px(1.5))
+                            .border_color(pal::muted())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(pal::raised()))
+                            .child(style::icon("download", 14., pal::muted()))
+                            .tooltip({
+                                let t: SharedString = self.tr("Install", "Kur").into();
+                                move |_, cx| super::widgets::tip(t.clone(), cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.shop_open_game(shop, &open_id, cx)
+                            })),
+                    ),
+            )
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.shop_prefetch_info(shop, &hover_id, cx);
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.shop_open_game(shop, &id, cx)))
+            .into_any_element()
     }
 
     /// A game while picking: a small cover, its name and where it is from, and a box to tick.

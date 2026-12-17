@@ -1216,76 +1216,6 @@ impl Library {
         }
     }
 
-    /// The most used switches as tiles: the tile switches, its link opens the settings.
-    fn render_quick(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut grid = div().flex().flex_wrap().gap_3();
-        for (ix, (key, feature_id, toggle)) in QUICK.into_iter().enumerate() {
-            let (label, icon, on) = self.quick_label(key);
-            let tab = feature(feature_id).tab;
-            grid = grid.child(
-                div()
-                    .id(("quick", ix))
-                    .w(px(230.))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .p_3()
-                    .rounded(px(14.))
-                    .border_1()
-                    .border_color(if on {
-                        pal::accent().opacity(0.5)
-                    } else {
-                        pal::glass_spec().border
-                    })
-                    .bg(if on {
-                        pal::accent().opacity(0.1)
-                    } else {
-                        pal::raised().opacity(0.4)
-                    })
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(pal::accent().opacity(0.6)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        toggle(this);
-                        this.save();
-                        cx.notify();
-                    }))
-                    .child(style::icon(
-                        icon,
-                        18.,
-                        if on {
-                            pal::accent_light()
-                        } else {
-                            pal::muted()
-                        },
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(label))
-                            .child(
-                                div()
-                                    .id(("quick-more", ix))
-                                    .text_xs()
-                                    .text_color(pal::faint())
-                                    .hover(|s| s.text_color(pal::accent_light()))
-                                    .child(self.tr("Settings ›", "Ayarlar ›"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.open_feature(tab, feature_id);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(widgets::switch(on)),
-            );
-        }
-        widgets::section(self.tr("Quick switches", "Hızlı anahtarlar")).child(grid)
-    }
-
     /// Goes to `tab` with `feature_id`'s panel open.
     pub(super) fn open_feature(&mut self, tab: GameTab, feature_id: &'static str) {
         self.game_tab = tab;
@@ -1297,98 +1227,6 @@ impl Library {
         self.feature_query.clear();
         self.fields.inputs.remove("feature-search");
         self.game_ui.expanded.insert(feature_id, true);
-    }
-
-    /// How the game starts, in a few lines, each leading to where it is changed.
-    fn render_summary(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Div {
-        let mut rows: Vec<(&'static str, String, GameTab, &'static str)> = Vec::new();
-        match &entry.kind {
-            GameKind::Windows | GameKind::Epic { .. } | GameKind::Amazon { .. } => {
-                let proton = match &self.profile.proton {
-                    Some(p) => p.clone(),
-                    None => match &self.global.defaults.proton {
-                        Some(d) => format!(
-                            "{} ({d})",
-                            self.tr("Automatic: the default", "Otomatik: varsayılan")
-                        ),
-                        None => self.tr("Automatic", "Otomatik").to_string(),
-                    },
-                };
-                rows.push(("Proton", proton, GameTab::Runtime, "proton"));
-                rows.push((
-                    "Wine prefix",
-                    entry
-                        .effective_prefix(&self.global.prefixes_dir())
-                        .display()
-                        .to_string(),
-                    GameTab::Game,
-                    "executable",
-                ));
-            }
-            GameKind::Steam { appid } => rows.push((
-                "Steam",
-                format!(
-                    "{} {appid}",
-                    self.tr("Started by Steam, app", "Steam başlatır, uygulama")
-                ),
-                GameTab::Game,
-                "executable",
-            )),
-            GameKind::Linux => rows.push((
-                self.tr("Runs", "Çalışma"),
-                match self.profile.runtime() {
-                    Some(r) => format!(
-                        "{} {}",
-                        self.tr("Inside", "İçinde:"),
-                        r.trim_start_matches("umu-")
-                    ),
-                    None => self
-                        .tr("Directly (native Linux)", "Doğrudan (yerel Linux)")
-                        .to_string(),
-                },
-                GameTab::Runtime,
-                "linux-runtime",
-            )),
-            GameKind::Emulated { system, .. } => rows.push((
-                self.tr("Emulator", "Emülatör"),
-                format!(
-                    "{} · {}",
-                    arkor_launch::emu::games::system_name(system),
-                    self.emu_choice(entry)
-                        .map(|c| c.label())
-                        .unwrap_or_else(|| "?".into())
-                ),
-                GameTab::Game,
-                "executable",
-            )),
-        }
-        let launch = self.profile.launch_options.trim().to_string();
-        rows.push((
-            self.tr("Launch options", "Başlatma seçenekleri"),
-            if launch.is_empty() {
-                self.tr("None", "Yok").to_string()
-            } else {
-                launch
-            },
-            GameTab::Launch,
-            "launch-options",
-        ));
-        let mut card = widgets::section(self.tr("How it starts", "Nasıl başlar"));
-        for (ix, (name, value, tab, fid)) in rows.into_iter().enumerate() {
-            if ix > 0 {
-                card = card.child(widgets::divider());
-            }
-            card = card.child(widgets::setting_row(
-                name,
-                value,
-                style::button(("summary-change", ix), self.tr("Change", "Değiştir"), false)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_feature(tab, fid);
-                        cx.notify();
-                    })),
-            ));
-        }
-        card
     }
 
     /// A feature as a panel: closed it is one line (what it does, whether it is on);
@@ -1553,8 +1391,9 @@ impl Library {
             return div().child(widgets::label(self.t().not_found));
         };
         let searching = !self.feature_query.trim().is_empty();
-        if !searching && !self.game_ui.settings && self.game_tab == GameTab::Overview {
-            return if self.game_ui.hub {
+        // The game's page, or its settings overview (the overview area has no page of its own).
+        if !searching && self.game_tab == GameTab::Overview {
+            return if self.game_ui.hub || self.game_ui.settings {
                 self.render_game_hub(&entry, cx)
             } else {
                 self.render_game_overview(&entry, cx)
@@ -1566,13 +1405,17 @@ impl Library {
             .flex()
             .flex_col()
             .gap(px(24.))
-            .child(div().flex().child(
+            .child(div().flex().child(if self.game_ui.from_page {
+                // Opened from the game's page: back to it.
+                style::back_link("game-back", entry.name.clone())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(false, cx)))
+            } else {
                 style::back_link(
                     "game-back",
                     format!("{} {}", entry.name, self.tr("settings", "ayarları")),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx))),
-            ))
+                .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx)))
+            }))
             .children(self.render_now_playing(cx))
             .children(self.render_saves_question(cx));
         let mut content = div().flex().flex_col().gap_4();
@@ -1644,11 +1487,6 @@ impl Library {
         let page = page.child(Self::header(title, desc));
         if tab == GameTab::Help && current.is_none() {
             content = content.child(self.help_steps(has_mods, cx));
-        }
-        if tab == GameTab::Overview {
-            content = content
-                .child(self.render_quick(cx))
-                .child(self.render_summary(&entry, cx));
         }
         match current {
             Some(g) => in_tab.retain(|f| f.group == g.key),

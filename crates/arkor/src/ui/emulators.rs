@@ -17,6 +17,9 @@ use super::{Library, widgets};
 
 #[derive(Default)]
 pub(super) struct EmuUi {
+    /// The part of the Emulators page shown (emulators, ROM folders, BIOS and covers,
+    /// achievements, your own emulator).
+    pub(super) page: usize,
     /// ROM folders already on the computer, once looked for.
     suggested: Option<Vec<rom_sources::RomSource>>,
     looking: bool,
@@ -685,41 +688,297 @@ impl Library {
         }
     }
 
-    /// The Emulators page (Tools → Emulators): every emulator, what is installed, installing
-    /// and removing them, and the BIOS folder.
+    /// The Emulators page: what is there at a glance, then its parts one at a time.
     pub(super) fn render_emulators_page(&mut self, cx: &mut Context<Self>) -> Div {
-        div()
-            .child(Self::header(
-                self.nav_title(super::shell::Nav::Emulators),
-                self.tr(
-                    "Install the emulators your games need, or let Arkor do it when a game first starts.",
-                    "Oyunlarının ihtiyaç duyduğu emülatörleri kur, ya da bir oyun ilk açılırken Arkor kursun.",
-                ),
+        let games = self
+            .library
+            .games
+            .iter()
+            .filter(|g| matches!(g.kind, arkor_core::library::GameKind::Emulated { .. }))
+            .count();
+        let engines = emu::engines();
+        let ready = engines.iter().filter(|m| !discovery::find(m).is_empty()).count();
+        let folders = self.global.emulators.rom_folders.len();
+        let stat = |icon: &'static str, value: String, label: &'static str| {
+            style::card()
+                .flex_1()
+                .min_w(px(180.))
+                .p(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(
+                    div()
+                        .size(px(42.))
+                        .flex_none()
+                        .rounded(px(10.))
+                        .bg(pal::accent_soft())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(style::icon(icon, 20., pal::accent_light())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(22.))
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(pal::text())
+                                .child(value),
+                        )
+                        .child(div().text_sm().text_color(pal::muted()).child(label)),
+                )
+        };
+        let stats = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(16.))
+            .child(stat("joystick", games.to_string(), self.tr("console games", "konsol oyunu")))
+            .child(stat(
+                "cpu",
+                format!("{ready} / {}", engines.len()),
+                self.tr("emulators ready", "emülatör hazır"),
             ))
+            .child(stat("folder-open", folders.to_string(), self.tr("ROM folders", "ROM klasörü")));
+        let parts = [
+            ("cpu", self.tr("Emulators", "Emülatörler")),
+            ("folder-open", self.tr("ROM folders", "ROM klasörleri")),
+            ("image", self.tr("BIOS and covers", "BIOS ve kapaklar")),
+            ("trophy", "RetroAchievements"),
+            ("terminal", self.tr("Your own emulator", "Kendi emülatörün")),
+        ];
+        let page = self.emu.page.min(parts.len() - 1);
+        let body = match page {
+            0 => self.render_emulator_cards(cx),
+            1 => self.render_rom_folders(cx),
+            2 => div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(self.render_bios_card(cx))
+                .child(self.render_emu_covers(cx)),
+            3 => self.render_retroachievements(cx),
+            _ => self.render_own_emulator(cx),
+        };
+        div()
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(self.render_rom_folders(cx))
-                    .child(self.render_emu_covers(cx))
-                    .child(self.render_emulators(cx))
-                    .child(self.render_retroachievements(cx))
-                    .child(self.render_own_emulator(cx))
-                    .child(
-                        div().flex().child(
-                            style::button(
-                                "emu-add-roms",
-                                self.tr("Add games from a ROM folder…", "ROM klasöründen oyun ekle…"),
-                                true,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add.tab = super::add_game::AddTab::Roms;
-                                this.go(super::shell::Nav::Add, cx);
-                            })),
+                    .items_start()
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(Self::header(
+                        self.nav_title(super::shell::Nav::Emulators),
+                        self.tr(
+                            "Games of consoles you own, from your own ROM files. Arkor installs the emulator a game needs when it first starts.",
+                            "Sahip olduğun konsolların oyunları, kendi ROM dosyalarından. Bir oyunun ihtiyaç duyduğu emülatörü Arkor oyun ilk açılırken kurar.",
                         ),
+                    ))
+                    .child(
+                        style::button("emu-add-roms", gpui::SharedString::default(), true)
+                            .flex_none()
+                            .h(px(42.))
+                            .px(px(16.))
+                            .gap(px(9.))
+                            .child(style::icon("plus", 17., pal::on_accent()))
+                            .child(self.tr("Add console games", "Konsol oyunu ekle"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.go(super::shell::Nav::Add, cx);
+                                this.add.tab = super::add_game::AddTab::Roms;
+                                this.add.open = true;
+                            })),
                     ),
             )
+            .child(stats)
+            .child(style::tab_strip("emu-part", &parts, page, cx, |this, i, cx| {
+                this.emu.page = i;
+                cx.notify();
+            }))
+            .child(body)
+    }
+
+    /// Every emulator as a card: what it plays, whether it is here, and what can be done.
+    fn render_emulator_cards(&mut self, cx: &mut Context<Self>) -> Div {
+        let per_row = if self.viewport_w >= 1240. { 3 } else if self.viewport_w >= 900. { 2 } else { 1 };
+        let mut cards: Vec<gpui::AnyElement> = Vec::new();
+        let mut detail = None;
+        for (ix, m) in emu::engines().iter().enumerate() {
+            let id = m.id.clone();
+            let installed = !discovery::find(m).is_empty();
+            let ours = install::arkor_installed(&m.id);
+            let open = self.emu.detail.as_deref() == Some(m.id.as_str());
+            if open {
+                detail = Some(self.render_emu_detail(m, cx));
+            }
+            let mut actions = div().flex().flex_wrap().gap(px(6.));
+            if installed && emu::open::can_open(&m.id) {
+                let id = id.clone();
+                actions = actions.child(
+                    style::button(("emu-open", ix), self.tr("Open", "Aç"), false)
+                        .child(style::icon("external-link", 13., pal::muted()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.emu_open(&id, cx))),
+                );
+            }
+            if !installed && install::can_get(m) {
+                let id = id.clone();
+                actions = actions.child(
+                    style::button(("emu-get", ix), self.tr("Install", "Kur"), true)
+                        .on_click(cx.listener(move |this, _, _, cx| this.emu_install(&id, cx))),
+                );
+            } else if !installed && let Some(package) = install::distro_package(&m.id) {
+                actions = actions.child(
+                    style::button(("emu-pkg", ix), self.tr("Install", "Kur"), true).on_click(
+                        cx.listener(move |this, _, _, cx| this.emu_install_package(package, cx)),
+                    ),
+                );
+            }
+            if installed || install::can_get(m) {
+                let id = id.clone();
+                actions = actions.child(
+                    style::button(("emu-more", ix), self.tr("Options", "Seçenekler"), open)
+                        .child(style::icon(
+                            if open { "chevron-up" } else { "settings-2" },
+                            13.,
+                            if open { pal::on_accent() } else { pal::muted() },
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.emu.detail = if this.emu.detail.as_deref() == Some(id.as_str()) {
+                                None
+                            } else {
+                                Some(id.clone())
+                            };
+                            cx.notify();
+                        })),
+                );
+            }
+            if ours {
+                actions = actions.child(
+                    style::button(("emu-remove", ix), self.tr("Remove", "Kaldır"), false)
+                        .on_click(cx.listener(move |this, _, _, cx| this.emu_remove(&id, cx))),
+                );
+            }
+            let initials: String = m.name.chars().filter(|c| c.is_alphanumeric()).take(2).collect();
+            cards.push(
+                style::card()
+                    .flex_1()
+                    .min_w(px(240.))
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .when(open, |d| d.border_color(pal::accent()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .size(px(44.))
+                                    .flex_none()
+                                    .rounded(px(11.))
+                                    .bg(if installed { pal::accent_soft() } else { pal::raised() })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(if installed { pal::accent_light() } else { pal::muted() })
+                                    .child(initials.to_uppercase()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(16.))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(pal::text())
+                                            .child(m.name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(pal::muted())
+                                            .child(self.emu_systems_short(m)),
+                                    ),
+                            )
+                            .child(if installed {
+                                style::tag(self.tr("Ready", "Hazır"), pal::success())
+                            } else {
+                                style::tag(self.tr("Not installed", "Kurulu değil"), pal::muted())
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(pal::muted())
+                            .child(state_of(self, m))
+                            .when(m.experimental, |d| {
+                                d.child(div().text_color(pal::warning()).child(
+                                    self.tr("Experimental", "Deneysel"),
+                                ))
+                            }),
+                    )
+                    .child(actions)
+                    .into_any_element(),
+            );
+        }
+        let mut grid = div().flex().flex_col().gap(px(16.));
+        let mut cards = cards.into_iter().peekable();
+        while cards.peek().is_some() {
+            let mut row = div().flex().gap(px(16.));
+            let mut n = 0;
+            for c in cards.by_ref().take(per_row) {
+                row = row.child(c);
+                n += 1;
+            }
+            for _ in n..per_row {
+                row = row.child(div().flex_1().min_w(px(240.)));
+            }
+            grid = grid.child(row);
+        }
+        // The chosen emulator's options, under the cards.
+        grid.children(detail.map(|d| style::card().p(px(22.)).child(d)))
+    }
+
+    /// Where the BIOS files are.
+    fn render_bios_card(&mut self, cx: &mut Context<Self>) -> Div {
+        let dir = emu::bios_dir(&self.global.emulators);
+        widgets::section(self.tr("BIOS folder", "BIOS klasörü"))
+            .child(widgets::label(self.tr(
+                "Some consoles need their BIOS file; put yours in this folder.",
+                "Bazı konsollar BIOS dosyası ister; kendi dosyanı bu klasöre koy.",
+            )))
+            .child(widgets::setting_row(
+                self.tr("Folder", "Klasör"),
+                dir.display().to_string(),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(bios_button(self, dir.clone()))
+                    .child(
+                        style::button("bios-pick", self.tr("Change…", "Değiştir…"), false).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                let title = this.tr("Choose the BIOS folder", "BIOS klasörünü seç");
+                                this.prompt_path(true, title, cx, |this, path, _| {
+                                    this.global.emulators.bios_dir = Some(path);
+                                    let r = this.global.save();
+                                    this.report(r);
+                                });
+                            }),
+                        ),
+                    ),
+            ))
     }
 
     /// The RetroAchievements account, on the Emulators page.
@@ -1222,101 +1481,6 @@ impl Library {
                         ),
                     ),
             ));
-        }
-        card
-    }
-
-    /// The emulators card (on the Emulators page).
-    pub(super) fn render_emulators(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut card = widgets::section(self.tr("Emulators and BIOS", "Emülatörler ve BIOS"));
-        card = card.child(widgets::label(self.tr(
-            "Games of consoles you own, from your own ROM files. Arkor downloads the emulator a game needs when it first starts (or installs it from Flathub); one you already have is used.",
-            "Sahip olduğun konsolların oyunları, kendi ROM dosyalarından. Bir oyunun ihtiyaç duyduğu emülatörü Arkor oyun ilk açılırken indirir (ya da Flathub'dan kurar); zaten kurulu olan kullanılır.",
-        )));
-        let dir = emu::bios_dir(&self.global.emulators);
-        card = card.child(widgets::setting_row(
-            self.tr("BIOS folder", "BIOS klasörü"),
-            dir.display().to_string(),
-            div()
-                .flex()
-                .gap_1()
-                .child(bios_button(self, dir.clone()))
-                .child(
-                    style::button("bios-pick", self.tr("Change…", "Değiştir…"), false).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            let title = this.tr("Choose the BIOS folder", "BIOS klasörünü seç");
-                            this.prompt_path(true, title, cx, |this, path, _| {
-                                this.global.emulators.bios_dir = Some(path);
-                                let r = this.global.save();
-                                this.report(r);
-                            });
-                        }),
-                    ),
-                ),
-        ));
-        for (ix, m) in emu::engines().iter().enumerate() {
-            let id = m.id.clone();
-            let installed = !discovery::find(m).is_empty();
-            let ours = install::arkor_installed(&m.id);
-            let mut title = format!("{} · {}", m.name, self.emu_systems_short(m));
-            if m.experimental {
-                title.push_str(self.tr(" · experimental", " · deneysel"));
-            }
-            let hint = state_of(self, m);
-            let mut actions = div().flex().gap_1();
-            if installed && emu::open::can_open(&m.id) {
-                let id = id.clone();
-                actions = actions.child(
-                    style::button(("emu-open", ix), self.tr("Open", "Aç"), false)
-                        .child(style::icon("external-link", 13., pal::muted()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.emu_open(&id, cx))),
-                );
-            }
-            if !installed && install::can_get(m) {
-                let id = id.clone();
-                actions = actions.child(
-                    style::button(("emu-get", ix), self.tr("Install", "Kur"), false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.emu_install(&id, cx))),
-                );
-            } else if !installed && let Some(package) = install::distro_package(&m.id) {
-                actions = actions.child(
-                    style::button(("emu-pkg", ix), self.tr("Install", "Kur"), false).on_click(
-                        cx.listener(move |this, _, _, cx| this.emu_install_package(package, cx)),
-                    ),
-                );
-            }
-            let open = self.emu.detail.as_deref() == Some(m.id.as_str());
-            if installed || install::can_get(m) {
-                let id = id.clone();
-                actions = actions.child(
-                    style::button(("emu-more", ix), self.tr("Options", "Seçenekler"), false)
-                        .child(style::icon(
-                            if open { "chevron-up" } else { "settings-2" },
-                            13.,
-                            pal::muted(),
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.emu.detail = if this.emu.detail.as_deref() == Some(id.as_str()) {
-                                None
-                            } else {
-                                Some(id.clone())
-                            };
-                            cx.notify();
-                        })),
-                );
-            }
-            if ours {
-                actions = actions.child(
-                    style::button(("emu-remove", ix), self.tr("Remove", "Kaldır"), false)
-                        .on_click(cx.listener(move |this, _, _, cx| this.emu_remove(&id, cx))),
-                );
-            }
-            card = card
-                .child(widgets::divider())
-                .child(widgets::setting_row(title, hint, actions));
-            if open {
-                card = card.child(self.render_emu_detail(m, cx));
-            }
         }
         card
     }

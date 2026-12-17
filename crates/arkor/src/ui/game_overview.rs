@@ -15,6 +15,11 @@ use super::Library;
 impl Library {
     /// Opens one area of the game's settings (from its overview or a shortcut).
     pub(super) fn open_game_tab(&mut self, tab: GameTab, cx: &mut Context<Self>) {
+        if tab == GameTab::Overview {
+            self.open_game_hub(false, cx);
+            return;
+        }
+        self.game_ui.from_page = false;
         self.game_tab = tab;
         self.game_ui.hub = false;
         self.game_ui.group = None;
@@ -24,8 +29,152 @@ impl Library {
         cx.notify();
     }
 
+    /// Opens the game's folder; when its disk is not mounted, offers to mount it first.
+    pub(super) fn open_game_folder(&mut self, dir: std::path::PathBuf, cx: &mut Context<Self>) {
+        if dir.exists() {
+            let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+            return;
+        }
+        let bg = cx.background_executor().clone();
+        let look = dir.clone();
+        cx.spawn(async move |this, cx| {
+            let drive = bg
+                .spawn(async move {
+                    arkor_launch::admin::missing_disk(
+                        std::slice::from_ref(&look),
+                        &arkor_launch::admin::drives(),
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match drive {
+                    Some(d) => this.game_ui.mount_offer = Some((d, dir)),
+                    None => {
+                        this.status = Some(
+                            format!(
+                                "{} {}",
+                                this.tr("The game's folder is not there:", "Oyunun klasörü yok:"),
+                                dir.display()
+                            )
+                            .into(),
+                        );
+                        this.sound(super::sounds::Sound::Error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Mounts the disk offered by "Open folder" (the desktop asks for what it needs), then
+    /// opens the folder.
+    fn mount_offered(&mut self, cx: &mut Context<Self>) {
+        let Some((drive, dir)) = self.game_ui.mount_offer.take() else {
+            return;
+        };
+        self.status = Some(self.tr("Mounting the game's disk…", "Oyunun diski bağlanıyor…").into());
+        cx.notify();
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let result = bg
+                .spawn(async move { arkor_launch::admin::mount_asking(&drive.disk) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) if dir.exists() => {
+                        this.status = None;
+                        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                    }
+                    Ok(()) => {
+                        this.status = Some(
+                            this.tr(
+                                "The disk is mounted, but the game's folder is not where it was.",
+                                "Disk bağlandı ama oyunun klasörü eski yerinde değil.",
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(e) => {
+                        this.status = Some(format!("{e:#}").into());
+                        this.sound(super::sounds::Sound::Error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Its disk is not mounted: mount it?" under the picture.
+    fn mount_offer_card(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (drive, _) = self.game_ui.mount_offer.as_ref()?;
+        let name = if drive.disk.label.is_empty() {
+            drive.disk.path.clone()
+        } else {
+            drive.disk.label.clone()
+        };
+        Some(
+            style::card()
+                .p(px(18.))
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(
+                    div()
+                        .size(px(40.))
+                        .flex_none()
+                        .rounded(px(10.))
+                        .bg(pal::accent_soft())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(style::icon("hard-drive", 19., pal::accent_light())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal::text())
+                                .child(format!(
+                                    "{} ({name})",
+                                    self.tr("The game's disk is not mounted", "Oyunun diski bağlı değil")
+                                )),
+                        )
+                        .child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                            "Mount it to open the game's folder. Your computer may ask for your password.",
+                            "Oyunun klasörünü açmak için diski bağla. Bilgisayarın şifreni sorabilir.",
+                        ))),
+                )
+                .child(
+                    style::button("mount-cancel", self.tr("Not now", "Şimdi değil"), false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.game_ui.mount_offer = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    style::button("mount-disk", self.tr("Mount the disk", "Diski bağla"), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.mount_offered(cx))),
+                ),
+        )
+    }
+
+    /// An area opened straight from the game's page: back returns to the page.
+    pub(super) fn open_game_tab_from_page(&mut self, tab: GameTab, cx: &mut Context<Self>) {
+        self.open_game_tab(tab, cx);
+        self.game_ui.from_page = true;
+    }
+
     /// The game's settings overview (or back to its page with `false`).
     pub(super) fn open_game_hub(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.game_ui.from_page = false;
         self.game_ui.hub = open;
         self.game_ui.settings = false;
         self.game_tab = GameTab::Overview;
@@ -157,12 +306,18 @@ impl Library {
                     cx.notify();
                 })),
             )
+            .child(
+                glass("game-settings", "settings-2", white)
+                    .tooltip({
+                        let t: SharedString = self.tr("Settings", "Ayarlar").into();
+                        move |_, cx| super::widgets::tip(t.clone(), cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx))),
+            )
             .children(folder.map(|dir| {
                 glass("open-folder", "folder-open", white)
                     .tooltip(move |_, cx| super::widgets::tip(folder_tip.clone(), cx))
-                    .on_click(move |_, _, _| {
-                        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_game_folder(dir.clone(), cx)))
             }));
         let picture = self.game_picture(entry, cx);
         let mut banner = div()
@@ -332,20 +487,20 @@ impl Library {
             .gap(px(16.))
             .child(
                 Self::shortcut_card("sc-saves", "circle-check", self.tr("Game saves", "Oyun kayıtları"), saves_note)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Game, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Game, cx))),
             )
             .child(
                 Self::shortcut_card(
-                    "sc-quick",
-                    "sliders-horizontal",
-                    self.tr("Quick settings", "Hızlı ayarlar"),
+                    "sc-settings",
+                    "settings-2",
+                    self.tr("Settings", "Ayarlar"),
                     quick_note,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Overview, cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx))),
             )
             .child(
                 Self::shortcut_card("sc-launch", "play", self.tr("Launch", "Başlatma"), launch_note)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Launch, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Launch, cx))),
             )
     }
 
@@ -375,6 +530,7 @@ impl Library {
             .flex_col()
             .gap(px(22.))
             .child(banner)
+            .children(self.mount_offer_card(cx))
             .children(self.render_now_playing(cx))
             .children(self.render_saves_question(cx))
             .child(shortcuts)
@@ -392,7 +548,7 @@ impl Library {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(self.tr("Edit in the library", "Kütüphanede düzenle"))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Game, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Game, cx))),
                     )
                     .child(
                         div()
@@ -400,7 +556,7 @@ impl Library {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(self.tr("Game won't start?", "Oyun açılmıyor mu?"))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Help, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Help, cx))),
                     ),
             )
     }
@@ -410,7 +566,7 @@ impl Library {
         let applicable = self.applicable(entry);
         let tabs: Vec<GameTab> = GameTab::ALL
             .into_iter()
-            .filter(|t| *t == GameTab::Overview || applicable.iter().any(|f| f.tab == *t))
+            .filter(|t| *t != GameTab::Overview && applicable.iter().any(|f| f.tab == *t))
             .collect();
         let per_row = if self.viewport_w >= 1180. { 3 } else if self.viewport_w >= 860. { 2 } else { 1 };
         let mut grid = div().flex().flex_col().gap(px(16.));
@@ -548,13 +704,5 @@ impl Library {
             ))
             .children(on_row)
             .child(grid)
-            .child(
-                div().flex().child(
-                    style::button("hub-quick", SharedString::default(), false)
-                        .child(style::icon("sliders-horizontal", 16., pal::text()))
-                        .child(self.tr("Quick settings", "Hızlı ayarlar"))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Overview, cx))),
-                ),
-            )
     }
 }

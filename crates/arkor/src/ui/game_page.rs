@@ -16,6 +16,11 @@ use super::{Library, Selection};
 /// Page-local state of the game page (reset when another page is selected).
 #[derive(Default)]
 pub(super) struct GameUi {
+    /// "Open folder" found the game's disk not mounted: offered to mount it.
+    pub(super) mount_offer: Option<(arkor_launch::admin::Drive, PathBuf)>,
+    /// The settings area was opened from the game's page (back goes there, not to the
+    /// settings overview).
+    pub(super) from_page: bool,
     /// The category open in the current area (a key of `features::GROUPS`).
     pub(super) group: Option<&'static str>,
     confirm_delete: bool,

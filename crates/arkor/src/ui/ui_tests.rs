@@ -4,7 +4,7 @@
 use super::*;
 
 /// A scratch config with one Windows game, so the game page has something to show.
-fn scratch_home() -> tempfile::TempDir {
+pub(super) fn scratch_home() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     for (k, d) in [
         ("XDG_CONFIG_HOME", "cfg"),
@@ -2441,4 +2441,54 @@ fn hidden_games_wait_for_the_pin() {
     });
     cx.run_until_parked();
     assert!(view.read_with(cx, |l, _| l.filter.show_hidden && l.visible.len() == 1));
+}
+
+#[test]
+fn owned_store_games_show_grey_in_my_games() {
+    use super::library_views::Smart;
+    use arkor_launch::shops::{Owned, Shop};
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _home = scratch_home();
+    let game = |id: &str, title: &str| Owned {
+        id: id.into(),
+        title: title.into(),
+        cover: None,
+        wide: None,
+        linux: true,
+        windows: true,
+        namespace: None,
+    };
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+        shell::bind_keys(cx);
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.open(Some("library"));
+        lib.shops
+            .set_owned(Shop::Gog, vec![game("1", "Fox Tale"), game("2", "Hen House")]);
+        lib.shops.set_owned(Shop::Epic, vec![game("e", "Owl Night")]);
+        lib
+    });
+    cx.run_until_parked();
+    view.update(cx, |l, cx| {
+        // Every owned game that is not installed comes after the library's own.
+        assert_eq!(l.owned_rest().len(), 3);
+        // The library's search and a store's filter narrow them too.
+        l.search_text = "fox".into();
+        assert_eq!(l.owned_rest().len(), 1);
+        l.search_text.clear();
+        l.filter.smart = Some(Smart::Epic);
+        assert_eq!(l.owned_rest().len(), 1);
+        // Favourites are library games only.
+        l.filter.smart = Some(Smart::Favorites);
+        assert!(l.owned_rest().is_empty());
+        l.filter.smart = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
 }

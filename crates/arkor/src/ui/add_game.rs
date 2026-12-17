@@ -734,7 +734,7 @@ impl Library {
                         "Steam, Epic, GOG ya da Amazon'a giriş yap; oyunların kendiliğinden gelsin.",
                     )
                     .into(),
-                    self.tr("Stores", "Mağazalar"),
+                    self.tr("Store accounts", "Mağaza hesapları"),
                     false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Shops, cx))),

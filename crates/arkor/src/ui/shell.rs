@@ -6,7 +6,6 @@ use gpui::*;
 
 use super::console::ToggleConsole;
 use super::style::{self, pal};
-use super::library_views::Smart;
 use super::{Library, Selection};
 
 actions!(
@@ -104,7 +103,6 @@ pub(super) const SHORTCUTS: [(&str, &str, &str); 12] = [
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Nav {
     Library,
-    Favorites,
     Add,
     Shops,
     Protons,
@@ -120,11 +118,12 @@ pub(super) enum Nav {
 }
 
 /// The stores the sidebar lists (when they hold a game): shelf, icon and its tile colour.
-const STORES: [(Smart, &str, u32); 4] = [
-    (Smart::Steam, "store-steam", 0x19334f),
-    (Smart::Epic, "store-epic", 0x171922),
-    (Smart::Gog, "store-gog", 0x7235a5),
-    (Smart::Amazon, "store-amazon", 0x232f3e),
+/// The stores' own web pages, opened in Arkor's browser window (as Heroic does it).
+const STORES: [(&str, &str, u32, &str); 4] = [
+    ("Steam", "store-steam", 0x19334f, "https://store.steampowered.com/"),
+    ("Epic Games", "store-epic", 0x171922, "https://store.epicgames.com/"),
+    ("GOG", "store-gog", 0x7235a5, "https://www.gog.com/"),
+    ("Amazon Games", "store-amazon", 0x232f3e, "https://gaming.amazon.com/"),
 ];
 
 impl Library {
@@ -135,10 +134,7 @@ impl Library {
             Some(
                 Selection::Tools
                     | Selection::Friends
-                    | Selection::Shops
                     | Selection::Protons
-                    | Selection::Emulators
-                    | Selection::Stats
                     | Selection::Bench
                     | Selection::System
             )
@@ -153,16 +149,14 @@ impl Library {
     }
 
     fn nav_active(&self, nav: Nav) -> bool {
-        let shelf = self.filter.smart;
         match nav {
-            Nav::Library => {
-                self.in_library() && !shelf.is_some_and(|s| s == Smart::Favorites || is_store(s))
-            }
-            Nav::Favorites => self.in_library() && shelf == Some(Smart::Favorites),
+            Nav::Library => self.in_library(),
             Nav::Downloads => self.selection == Some(Selection::Downloads),
+            Nav::Stats => self.selection == Some(Selection::Stats),
+            Nav::Emulators => self.selection == Some(Selection::Emulators),
             Nav::Tools => self.in_tools(),
             Nav::Settings => {
-                matches!(self.selection, Some(Selection::SettingsHome))
+                matches!(self.selection, Some(Selection::SettingsHome | Selection::Shops))
                     || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
             }
             _ => false,
@@ -171,7 +165,7 @@ impl Library {
 
     pub(super) fn go(&mut self, nav: Nav, cx: &mut Context<Self>) {
         let selection = match nav {
-            Nav::Library | Nav::Favorites => Selection::Grid,
+            Nav::Library => Selection::Grid,
             Nav::Add => {
                 self.add.open = false;
                 Selection::Add
@@ -187,21 +181,7 @@ impl Library {
             Nav::Settings => Selection::SettingsHome,
             Nav::Overlay => Selection::Global,
         };
-        match nav {
-            Nav::Favorites => self.filter.smart = Some(Smart::Favorites),
-            // "My games" is every game: a store or favourites shelf picked in the sidebar
-            // is left behind (other shelves stay, they were chosen on the page).
-            Nav::Library
-                if self
-                    .filter
-                    .smart
-                    .is_some_and(|s| s == Smart::Favorites || is_store(s)) =>
-            {
-                self.filter.smart = None
-            }
-            _ => {}
-        }
-        if matches!(nav, Nav::Library | Nav::Favorites) {
+        if nav == Nav::Library {
             self.apply_filter();
         }
         self.global_hud_tab = nav == Nav::Overlay;
@@ -223,19 +203,39 @@ impl Library {
     }
 
     /// The library showing one store's games, from the sidebar.
-    fn go_store(&mut self, shelf: Smart, cx: &mut Context<Self>) {
-        self.filter.smart = Some(shelf);
-        self.apply_filter();
-        self.global_hud_tab = false;
-        self.select(Selection::Grid, cx);
+    /// A store's web page in Arkor's browser window (logins kept); the user's browser when
+    /// that window cannot open.
+    fn open_store_page(&mut self, url: &'static str) {
+        let opened = super::shops::login_helper().and_then(|bin| {
+            let mut cmd = std::process::Command::new(bin);
+            if self.global.language == arkor_core::Language::Tr {
+                cmd.arg("--tr");
+            }
+            cmd.args(["browse", url])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()
+        });
+        match opened {
+            // Reaped when it closes, so it does not linger as a zombie.
+            Some(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            None => {
+                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+            }
+        }
     }
 
     pub(super) fn nav_title(&self, nav: Nav) -> &'static str {
         match nav {
             Nav::Library => self.tr("My games", "Oyunlarım"),
-            Nav::Favorites => self.tr("Favourites", "Favoriler"),
             Nav::Add => self.tr("Add game", "Oyun ekle"),
-            Nav::Shops => self.tr("Stores", "Mağazalar"),
+            Nav::Shops => self.tr("Store accounts", "Mağaza hesapları"),
             Nav::Protons => self.tr("Compatibility tools", "Uyumluluk araçları"),
             Nav::Emulators => self.tr("Retro console games", "Eski konsol oyunları"),
             Nav::Stats => self.tr("Play time", "Oyun süreleri"),
@@ -340,15 +340,7 @@ impl Library {
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> Div {
         let separator = || div().h(px(1.)).flex_none().my(px(10.)).bg(pal::border());
-        let shown = |s: Smart| -> usize {
-            self.library
-                .games
-                .iter()
-                .filter(|g| !g.hidden && self.smart_matches(s, g))
-                .count()
-        };
         let all = self.library.games.iter().filter(|g| !g.hidden).count();
-        let favorites = shown(Smart::Favorites);
         let downloading = arkor_launch::progress::list()
             .iter()
             .filter(|e| e.phase != arkor_launch::progress::Phase::Preparing)
@@ -382,8 +374,9 @@ impl Library {
             )
             .child(div().h(px(24.)).flex_none())
             .child(self.nav_item(Nav::Library, "library-big", Some(all), cx))
-            .child(self.nav_item(Nav::Favorites, "heart", Some(favorites), cx))
             .child(self.nav_item(Nav::Downloads, "download", Some(downloading), cx))
+            .child(self.nav_item(Nav::Stats, "clock", None, cx))
+            .child(self.nav_item(Nav::Emulators, "joystick", None, cx))
             .child(self.nav_item(Nav::Tools, "plus", None, cx));
         // Stores, console mode and the last played games scroll when the window is short.
         let mut mid = div()
@@ -404,12 +397,7 @@ impl Library {
                     .text_color(pal::muted())
                     .child(self.tr("Stores", "Mağazalar")),
             );
-        for (ix, (shelf, icon, tile)) in STORES.into_iter().enumerate() {
-            let n = shown(shelf);
-            if n == 0 {
-                continue;
-            }
-            let active = self.in_library() && self.filter.smart == Some(shelf);
+        for (ix, (name, icon, tile, url)) in STORES.into_iter().enumerate() {
             let lead = div()
                 .size(px(21.))
                 .flex_none()
@@ -421,16 +409,16 @@ impl Library {
                 .child(style::icon(icon, 15., gpui::white()))
                 .into_any_element();
             mid = mid.child(
-                Self::side_row(
-                    ("store", ix),
-                    active,
-                    lead,
-                    self.smart_name(shelf).into(),
-                    Some(n.to_string()),
-                )
-                .h(px(42.))
-                .text_size(px(14.))
-                .on_click(cx.listener(move |this, _, _, cx| this.go_store(shelf, cx))),
+                Self::side_row(("store", ix), false, lead, name.into(), None)
+                    .h(px(42.))
+                    .text_size(px(14.))
+                    .tooltip({
+                        let t: SharedString = self
+                            .tr("Open the store's page", "Mağazanın sayfasını aç")
+                            .into();
+                        move |_, cx| super::widgets::tip(t.clone(), cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, _| this.open_store_page(url))),
             );
         }
         mid = mid.child(
@@ -754,23 +742,12 @@ impl Library {
                         .child(name),
                 );
             let search = self.settings_search_box(window, cx);
-            // On the game's page: its settings; on its settings: Play.
+            // On the game's page its own Play is in the banner; in its settings, Play here.
             let on_page = !self.game_ui.hub
                 && !self.game_ui.settings
                 && self.game_tab == super::features::GameTab::Overview
                 && self.feature_query.trim().is_empty();
-            let action = if on_page {
-                style::button("game-settings", SharedString::default(), false)
-                    .h(px(42.))
-                    .px(px(16.))
-                    .gap(px(9.))
-                    .bg(pal::glass_spec().page)
-                    .border_1()
-                    .border_color(pal::border())
-                    .child(style::icon("settings-2", 17., pal::text()))
-                    .child(self.tr("Game settings", "Oyun ayarları"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx)))
-            } else {
+            let action = (!on_page).then(|| {
                 let running = self
                     .selected_id()
                     .is_some_and(|id| self.running.contains_key(&id.to_string()));
@@ -789,15 +766,15 @@ impl Library {
                         self.tr("Play", "Oyna")
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)))
-            };
+            });
             return bar
                 .child(crumbs)
                 .child(div().flex_1())
                 .children(status)
                 .child(search)
-                .child(action);
+                .children(action);
         }
-        // Away from the library: the way back to it, and the quick actions (Ctrl+K).
+        // Away from the library: the quick actions (Ctrl+K) and Add game.
         if !matches!(self.selection, None | Some(Selection::Grid)) {
             let quick = div()
                 .id("quick-actions")
@@ -832,20 +809,6 @@ impl Library {
                 )
                 .on_click(cx.listener(|this, _, w, cx| this.open_palette(w, cx)));
             return bar
-                .child(
-                    div()
-                        .id("bar-back")
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .cursor_pointer()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .hover(|s| s.text_color(pal::accent_light()))
-                        .child(style::icon("arrow-left", 17., pal::text()))
-                        .child(self.nav_title(Nav::Library))
-                        .on_click(cx.listener(|this, _, _, cx| this.go(Nav::Library, cx))),
-                )
                 .child(div().flex_1())
                 .children(status)
                 .child(quick)
@@ -863,17 +826,6 @@ impl Library {
         bar.child(search)
             .child(div().flex_1())
             .children(status)
-            .child(
-                style::button("look", SharedString::default(), false)
-                    .h(px(42.))
-                    .px(px(16.))
-                    .gap(px(9.))
-                    .child(style::icon("settings-2", 17., pal::text()))
-                    .child(self.tr("Appearance", "Görünüm"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_settings(super::global_page::SettingsTab::Appearance, cx)
-                    })),
-            )
             .child(
                 style::button("add-game", SharedString::default(), true)
                     .h(px(42.))
@@ -937,10 +889,6 @@ impl Library {
     }
 }
 
-fn is_store(s: Smart) -> bool {
-    STORES.iter().any(|(shelf, _, _)| *shelf == s)
-}
-
 impl Library {
     /// Ctrl+F: the game page's settings search, otherwise the library search.
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1000,10 +948,8 @@ impl Library {
             .collect();
         let at = tabs.iter().position(|t| *t == self.game_tab).unwrap_or(0) as i32;
         let next = (at + delta).rem_euclid(tabs.len() as i32) as usize;
-        self.game_tab = tabs[next];
-        self.feature_query.clear();
-        self.fields.inputs.remove("feature-search");
-        cx.notify();
+        // The overview is the game's page; the others open as its settings areas.
+        self.open_game_tab(tabs[next], cx);
     }
 }
 
@@ -1123,7 +1069,9 @@ impl Render for Library {
                         || this.game_tab != super::features::GameTab::Overview
                         || !this.feature_query.trim().is_empty();
                     if in_area {
-                        this.open_game_hub(true, cx);
+                        // Back where it was opened from: the game's page or its settings.
+                        let from_page = this.game_ui.from_page;
+                        this.open_game_hub(!from_page, cx);
                         return;
                     }
                     if this.game_ui.hub {

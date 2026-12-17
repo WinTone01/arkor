@@ -26,18 +26,19 @@ impl Library {
             Selection::Global if self.global_hud_tab => Some((self.nav_title(Nav::Tools), Nav::Tools)),
             Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
             Selection::Protons
-            | Selection::Emulators
-            | Selection::Stats
             | Selection::Bench
             | Selection::System
-            | Selection::Shops
             | Selection::Friends => Some((self.nav_title(Nav::Tools), Nav::Tools)),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
             Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {
                 Some(library)
             }
-            Selection::Grid | Selection::Game(_) => None,
+            Selection::Shops => Some((self.nav_title(Nav::Settings), Nav::Settings)),
+            Selection::Grid
+            | Selection::Game(_)
+            | Selection::Stats
+            | Selection::Emulators => None,
         }
     }
 
@@ -165,13 +166,14 @@ impl Library {
         while cards.peek().is_some() {
             let mut row = div().flex().gap(px(16.));
             let mut n = 0;
+            // Equal shares whatever a card holds; a short last row keeps the cards' width.
+            let cell = || div().flex_1().flex_basis(px(0.)).min_w_0().flex();
             for card in cards.by_ref().take(per_row) {
-                row = row.child(card);
+                row = row.child(cell().child(card));
                 n += 1;
             }
-            // A short last row keeps the cards' width.
             for _ in n..per_row {
-                row = row.child(div().flex_1().min_w(px(220.)));
+                row = row.child(cell());
             }
             grid = grid.child(row);
         }
@@ -182,28 +184,10 @@ impl Library {
         // The console card goes to console mode (marked with Nav::Library, which no card uses).
         let mut entries: Vec<(&'static str, Nav, &'static str, &'static str)> = vec![
             (
-                "clock",
-                Nav::Stats,
-                self.nav_title(Nav::Stats),
-                self.tr("What have I played most?", "En çok ne oynadım?"),
-            ),
-            (
-                "link",
-                Nav::Shops,
-                self.nav_title(Nav::Shops),
-                self.tr("My accounts and games", "Hesaplarım ve oyunlarım"),
-            ),
-            (
                 "gamepad-2",
                 Nav::Library,
                 self.tr("Console mode", "Konsol modu"),
                 self.tr("Play with a gamepad", "Oyun koluyla oyna"),
-            ),
-            (
-                "joystick",
-                Nav::Emulators,
-                self.nav_title(Nav::Emulators),
-                self.tr("Manage emulators", "Emülatörleri yönet"),
             ),
             (
                 "sliders-horizontal",
@@ -293,6 +277,18 @@ impl Library {
                 .into_any_element(),
             );
         }
+        // Signing in to the stores (their games then show in My games).
+        cards.push(
+            self.hub_card(
+                ("settings-card", cards.len()),
+                "store",
+                self.tr("Store accounts", "Mağaza hesapları"),
+                self.tr("Steam, Epic, GOG and Amazon", "Steam, Epic, GOG ve Amazon"),
+                Goes::Nav(Nav::Shops),
+                cx,
+            )
+            .into_any_element(),
+        );
         let update = self.app_update.available.is_some();
         div()
             .child(Self::header(self.nav_title(Nav::Settings), ""))
