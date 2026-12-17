@@ -537,6 +537,14 @@ fn game_page_search_and_tabs_render() {
             let _ = l.render_mods_page(cx);
         });
     }
+    // Other tools and its Required tools page draw.
+    for target in ["tools", "required"] {
+        view.update(cx, |l, cx| {
+            l.open(Some(target));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
     // Settings → Game defaults renders too.
     view.update(cx, |l, cx| {
         l.open(Some("settings#defaults"));

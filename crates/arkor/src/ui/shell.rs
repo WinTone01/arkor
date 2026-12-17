@@ -134,6 +134,7 @@ impl Library {
             Some(
                 Selection::Tools
                     | Selection::Friends
+                    | Selection::Required
                     | Selection::Protons
                     | Selection::Bench
                     | Selection::System

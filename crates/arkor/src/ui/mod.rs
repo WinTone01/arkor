@@ -118,6 +118,8 @@ enum Selection {
     SettingsHome,
     /// Steam friends who are online.
     Friends,
+    /// "Required tools": what each feature needs, and whether it is there.
+    Required,
 }
 
 gpui::actions!(arkor, [ToggleHidden]);
@@ -575,6 +577,7 @@ impl Library {
                 Selection::Grid
             }
             Some("friends") => Selection::Friends,
+            Some("required") => Selection::Required,
             Some("favorites" | "favourites") => {
                 self.filter.smart = Some(library_views::Smart::Favorites);
                 self.apply_filter();
@@ -877,6 +880,7 @@ impl Library {
             Some(Selection::Tools) => self.render_tools_hub(cx),
             Some(Selection::SettingsHome) => self.render_settings_hub(cx),
             Some(Selection::Friends) => self.render_friends_page(cx),
+            Some(Selection::Required) => self.render_required_tools(cx),
         };
         // Pages lay out their parts one under the other, as the page around them does.
         let content = content.flex().flex_col().gap(px(24.));

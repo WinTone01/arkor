@@ -16,6 +16,8 @@ enum Goes {
     Settings(SettingsTab),
     Friends,
     RequiredTools,
+    Emulators,
+    Stats,
 }
 
 impl Library {
@@ -28,7 +30,8 @@ impl Library {
             Selection::Protons
             | Selection::Bench
             | Selection::System
-            | Selection::Friends => Some((self.nav_title(Nav::Tools), Nav::Tools)),
+            | Selection::Friends
+            | Selection::Required => Some((self.nav_title(Nav::Tools), Nav::Tools)),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
             Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {
@@ -100,10 +103,9 @@ impl Library {
                 Goes::Nav(nav) => this.go(nav, cx),
                 Goes::Settings(tab) => this.open_settings(tab, cx),
                 Goes::Friends => this.select(Selection::Friends, cx),
-                Goes::RequiredTools => {
-                    this.downloads_show_tools();
-                    this.go(Nav::Downloads, cx)
-                }
+                Goes::RequiredTools => this.select(Selection::Required, cx),
+                Goes::Emulators => this.select(Selection::Emulators, cx),
+                Goes::Stats => this.select(Selection::Stats, cx),
             }))
     }
 
@@ -120,7 +122,8 @@ impl Library {
             .id(id)
             .flex_1()
             .min_w(px(220.))
-            .p(px(22.))
+            .px(px(22.))
+            .py(px(20.))
             .flex()
             .flex_col()
             .gap(px(6.))
@@ -131,16 +134,16 @@ impl Library {
                     .flex()
                     .items_start()
                     .justify_between()
-                    .mb(px(10.))
+                    .mb(px(8.))
                     .child(
                         div()
-                            .size(px(42.))
+                            .size(px(38.))
                             .rounded(px(10.))
                             .bg(pal::accent_soft())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(style::icon(icon, 20., pal::accent_light())),
+                            .child(style::icon(icon, 19., pal::accent_light())),
                     )
                     .child(style::icon("chevron-right", 17., pal::muted())),
             )
@@ -193,76 +196,105 @@ impl Library {
     }
 
     pub(super) fn render_tools_hub(&mut self, cx: &mut Context<Self>) -> Div {
-        // The console card goes to console mode (marked with Nav::Library, which no card uses).
-        let mut entries: Vec<(&'static str, Nav, &'static str, &'static str)> = vec![
+        let entries: Vec<(&'static str, Goes, &'static str, &'static str)> = vec![
             (
-                "gamepad-2",
-                Nav::Library,
-                self.tr("Console mode", "Konsol modu"),
-                self.tr("Play with a gamepad", "Oyun koluyla oyna"),
+                "link",
+                Goes::Nav(Nav::Shops),
+                self.tr("Stores", "Mağazalar"),
+                self.tr("Accounts and installing", "Hesaplar ve kurulum"),
+            ),
+            (
+                "download",
+                Goes::Nav(Nav::Downloads),
+                self.nav_title(Nav::Downloads),
+                self.tr("Queue and updates", "Sıra ve güncellemeler"),
+            ),
+            (
+                "clock",
+                Goes::Stats,
+                self.tr("Play history", "Oyun geçmişi"),
+                self.tr("Statistics and notes", "İstatistikler ve notlar"),
             ),
             (
                 "sliders-horizontal",
-                Nav::Bench,
+                Goes::Nav(Nav::Bench),
                 self.nav_title(Nav::Bench),
-                self.tr("Compare settings", "Ayarları karşılaştır"),
+                self.tr("Compare the results", "Sonuçları karşılaştır"),
             ),
             (
                 "monitor",
-                Nav::Overlay,
-                self.nav_title(Nav::Overlay),
-                self.tr("Frame rate and temperatures", "Kare hızı ve sıcaklık"),
-            ),
-            (
-                "hard-drive",
-                Nav::System,
+                Goes::Nav(Nav::System),
                 self.nav_title(Nav::System),
                 self.tr("Hardware and storage", "Donanım ve depolama"),
             ),
             (
+                "check",
+                Goes::RequiredTools,
+                self.tr("Required tools", "Gereken araçlar"),
+                self.tr("Check what is missing", "Eksikleri kontrol et"),
+            ),
+            (
                 "settings-2",
-                Nav::Protons,
+                Goes::Nav(Nav::Protons),
                 self.nav_title(Nav::Protons),
                 self.tr("Proton for Windows games", "Windows oyunları için Proton"),
             ),
             (
+                "gamepad-2",
+                Goes::Emulators,
+                self.tr("Emulators", "Emülatörler"),
+                self.tr("Old console games", "Eski konsol oyunları"),
+            ),
+            (
+                "heart",
+                Goes::Friends,
+                self.tr("Friends", "Arkadaşlar"),
+                self.tr("Who is online?", "Kimler çevrimiçi?"),
+            ),
+            (
+                "gauge",
+                Goes::Nav(Nav::Overlay),
+                self.nav_title(Nav::Overlay),
+                self.tr("Frame rate and temperatures", "Kare hızı ve sıcaklık"),
+            ),
+            (
                 "folder-open",
-                Nav::Settings,
+                Goes::Settings(SettingsTab::Backups),
                 self.tr("Backups", "Yedekler"),
                 self.tr("Keep my saves safe", "Kayıtlarımı koru"),
             ),
         ];
-        entries.push((
-            "download",
-            Nav::Downloads,
-            self.tr("Required tools", "Gereken araçlar"),
-            self.tr("Check what is missing", "Eksikleri kontrol et"),
-        ));
-        entries.push((
-            "users",
-            Nav::Add,
-            self.tr("Friends", "Arkadaşlar"),
-            self.tr("Who is online?", "Kimler çevrimiçi?"),
-        ));
         let mut cards = Vec::new();
-        for (ix, (icon, nav, title, note)) in entries.into_iter().enumerate() {
-            let goes = if nav == Nav::Settings {
-                Goes::Settings(SettingsTab::Backups)
-            } else if nav == Nav::Add {
-                Goes::Friends
-            } else if nav == Nav::Downloads {
-                Goes::RequiredTools
-            } else {
-                Goes::Nav(nav)
-            };
+        for (ix, (icon, goes, title, note)) in entries.into_iter().enumerate() {
             cards.push(
                 self.hub_card(("tool-card", ix), icon, title, note, goes, cx)
                     .into_any_element(),
             );
         }
         div()
-            .child(Self::header(self.nav_title(Nav::Tools), ""))
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(style::page_head(
+                self.nav_title(Nav::Tools),
+                self.tr(
+                    "Manage your games, check your computer or look at your play history.",
+                    "Oyunlarını yönet, bilgisayarını kontrol et veya oyun geçmişine bak.",
+                ),
+                None,
+            ))
             .child(self.hub_grid(cards))
+            .child(
+                div().flex().child(
+                    style::icon_label_button(
+                        "tools-console",
+                        "gamepad-2",
+                        self.tr("Switch to console mode", "Konsol moduna geç"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, w, cx| this.toggle_console(w, cx))),
+                ),
+            )
     }
 
     pub(super) fn render_settings_hub(&mut self, cx: &mut Context<Self>) -> Div {
