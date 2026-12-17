@@ -14,10 +14,7 @@ use super::{Library, Selection};
 enum Goes {
     Nav(Nav),
     Settings(SettingsTab),
-    Friends,
     RequiredTools,
-    Emulators,
-    Stats,
 }
 
 impl Library {
@@ -25,19 +22,17 @@ impl Library {
     pub(super) fn back_target(&self) -> Option<(&'static str, Nav)> {
         let library = (self.nav_title(Nav::Library), Nav::Library);
         match self.selection? {
-            Selection::Global if self.global_hud_tab => Some((self.nav_title(Nav::Tools), Nav::Tools)),
+            Selection::Global if self.global_hud_tab => None,
             Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
-            Selection::Protons
-            | Selection::Bench
-            | Selection::System
-            | Selection::Friends
-            | Selection::Required => Some((self.nav_title(Nav::Tools), Nav::Tools)),
+            Selection::Bench | Selection::System | Selection::Required => {
+                Some((self.nav_title(Nav::Tools), Nav::Tools))
+            }
+            Selection::Protons | Selection::Friends | Selection::Shops => None,
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
             Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {
                 Some(library)
             }
-            Selection::Shops => Some((self.nav_title(Nav::Settings), Nav::Settings)),
             Selection::Grid
             | Selection::Game(_)
             | Selection::Stats
@@ -102,10 +97,7 @@ impl Library {
                 Goes::Nav(Nav::Library) => this.toggle_console(w, cx),
                 Goes::Nav(nav) => this.go(nav, cx),
                 Goes::Settings(tab) => this.open_settings(tab, cx),
-                Goes::Friends => this.select(Selection::Friends, cx),
                 Goes::RequiredTools => this.select(Selection::Required, cx),
-                Goes::Emulators => this.select(Selection::Emulators, cx),
-                Goes::Stats => this.select(Selection::Stats, cx),
             }))
     }
 
@@ -196,25 +188,8 @@ impl Library {
     }
 
     pub(super) fn render_tools_hub(&mut self, cx: &mut Context<Self>) -> Div {
+        // The tools used less often; the others are in the sidebar.
         let entries: Vec<(&'static str, Goes, &'static str, &'static str)> = vec![
-            (
-                "link",
-                Goes::Nav(Nav::Shops),
-                self.tr("Stores", "Mağazalar"),
-                self.tr("Accounts and installing", "Hesaplar ve kurulum"),
-            ),
-            (
-                "download",
-                Goes::Nav(Nav::Downloads),
-                self.nav_title(Nav::Downloads),
-                self.tr("Queue and updates", "Sıra ve güncellemeler"),
-            ),
-            (
-                "clock",
-                Goes::Stats,
-                self.tr("Play history", "Oyun geçmişi"),
-                self.tr("Statistics and notes", "İstatistikler ve notlar"),
-            ),
             (
                 "sliders-horizontal",
                 Goes::Nav(Nav::Bench),
@@ -232,30 +207,6 @@ impl Library {
                 Goes::RequiredTools,
                 self.tr("Required tools", "Gereken araçlar"),
                 self.tr("Check what is missing", "Eksikleri kontrol et"),
-            ),
-            (
-                "settings-2",
-                Goes::Nav(Nav::Protons),
-                self.nav_title(Nav::Protons),
-                self.tr("Proton for Windows games", "Windows oyunları için Proton"),
-            ),
-            (
-                "gamepad-2",
-                Goes::Emulators,
-                self.tr("Emulators", "Emülatörler"),
-                self.tr("Old console games", "Eski konsol oyunları"),
-            ),
-            (
-                "heart",
-                Goes::Friends,
-                self.tr("Friends", "Arkadaşlar"),
-                self.tr("Who is online?", "Kimler çevrimiçi?"),
-            ),
-            (
-                "gauge",
-                Goes::Nav(Nav::Overlay),
-                self.nav_title(Nav::Overlay),
-                self.tr("Frame rate and temperatures", "Kare hızı ve sıcaklık"),
             ),
             (
                 "folder-open",
@@ -278,8 +229,8 @@ impl Library {
             .child(style::page_head(
                 self.nav_title(Nav::Tools),
                 self.tr(
-                    "Manage your games, check your computer or look at your play history.",
-                    "Oyunlarını yönet, bilgisayarını kontrol et veya oyun geçmişine bak.",
+                    "Tools you need now and then: measurements, your computer and backups.",
+                    "Ara sıra gereken araçlar: ölçümler, bilgisayarın ve yedekler.",
                 ),
                 None,
             ))

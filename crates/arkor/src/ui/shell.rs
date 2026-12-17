@@ -113,18 +113,10 @@ pub(super) enum Nav {
     Downloads,
     System,
     Settings,
-    /// Every tool that is not about one game (statistics, stores, compatibility…).
+    /// The tools used less often (measurements, the computer, backups…).
     Tools,
+    Friends,
 }
-
-/// The stores the sidebar lists (when they hold a game): shelf, icon and its tile colour.
-/// The stores' own web pages, opened in Arkor's browser window (as Heroic does it).
-const STORES: [(&str, &str, u32, &str); 4] = [
-    ("Steam", "store-steam", 0x19334f, "https://store.steampowered.com/"),
-    ("Epic Games", "store-epic", 0x171922, "https://store.epicgames.com/"),
-    ("GOG", "store-gog", 0x7235a5, "https://www.gog.com/"),
-    ("Amazon Games", "store-amazon", 0x232f3e, "https://gaming.amazon.com/"),
-];
 
 impl Library {
     /// A page reached from "Other tools".
@@ -132,14 +124,9 @@ impl Library {
         matches!(
             self.selection,
             Some(
-                Selection::Tools
-                    | Selection::Friends
-                    | Selection::Required
-                    | Selection::Protons
-                    | Selection::Bench
-                    | Selection::System
+                Selection::Tools | Selection::Required | Selection::Bench | Selection::System
             )
-        ) || (self.selection == Some(Selection::Global) && self.global_hud_tab)
+        )
     }
 
     fn in_library(&self) -> bool {
@@ -156,8 +143,12 @@ impl Library {
             Nav::Stats => self.selection == Some(Selection::Stats),
             Nav::Emulators => self.selection == Some(Selection::Emulators),
             Nav::Tools => self.in_tools(),
+            Nav::Friends => self.selection == Some(Selection::Friends),
+            Nav::Shops => self.selection == Some(Selection::Shops),
+            Nav::Protons => self.selection == Some(Selection::Protons),
+            Nav::Overlay => self.selection == Some(Selection::Global) && self.global_hud_tab,
             Nav::Settings => {
-                matches!(self.selection, Some(Selection::SettingsHome | Selection::Shops))
+                self.selection == Some(Selection::SettingsHome)
                     || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
             }
             _ => false,
@@ -182,6 +173,7 @@ impl Library {
             Nav::Downloads => Selection::Downloads,
             Nav::System => Selection::System,
             Nav::Tools => Selection::Tools,
+            Nav::Friends => Selection::Friends,
             Nav::Settings => Selection::SettingsHome,
             Nav::Overlay => Selection::Global,
         };
@@ -206,40 +198,6 @@ impl Library {
         self.select(Selection::Global, cx);
     }
 
-    /// The library showing one store's games, from the sidebar.
-    /// A store's web page in Arkor's browser window (logins kept); the user's browser when
-    /// that window cannot open.
-    fn open_store_page(&mut self, url: &'static str) {
-        let opened = super::shops::login_helper().and_then(|bin| {
-            let mut cmd = std::process::Command::new(bin);
-            if self.global.language == arkor_core::Language::Tr {
-                cmd.arg("--tr");
-            }
-            cmd.args(["browse", url])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .ok()
-        });
-        match opened {
-            // Reaped when it closes, so it does not linger as a zombie. A window that gives
-            // up at once (no WebKitGTK, a page it does not open) leaves the user's browser.
-            Some(mut child) => {
-                std::thread::spawn(move || {
-                    let started = std::time::Instant::now();
-                    let failed = child.wait().map(|s| !s.success()).unwrap_or(true);
-                    if failed && started.elapsed() < std::time::Duration::from_secs(5) {
-                        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-                    }
-                });
-            }
-            None => {
-                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-            }
-        }
-    }
-
     pub(super) fn nav_title(&self, nav: Nav) -> &'static str {
         match nav {
             Nav::Library => self.tr("My games", "Oyunlarım"),
@@ -254,6 +212,7 @@ impl Library {
             Nav::System => self.tr("My computer", "Bilgisayarım"),
             Nav::Settings => self.tr("Settings", "Ayarlar"),
             Nav::Tools => self.tr("Other tools", "Diğer araçlar"),
+            Nav::Friends => self.tr("Friends", "Arkadaşlar"),
         }
     }
 
@@ -385,9 +344,9 @@ impl Library {
             .child(self.nav_item(Nav::Library, "library-big", Some(all), cx))
             .child(self.nav_item(Nav::Downloads, "download", Some(downloading), cx))
             .child(self.nav_item(Nav::Stats, "clock", None, cx))
-            .child(self.nav_item(Nav::Emulators, "joystick", None, cx))
-            .child(self.nav_item(Nav::Tools, "plus", None, cx));
-        // Stores, console mode and the last played games scroll when the window is short.
+            .child(self.nav_item(Nav::Friends, "users", None, cx))
+            .child(self.nav_item(Nav::Emulators, "joystick", None, cx));
+        // The tools, console mode and the last played games scroll when the window is short.
         let mut mid = div()
             .id("side-middle")
             .flex_1()
@@ -404,32 +363,12 @@ impl Library {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal::muted())
-                    .child(self.tr("Stores", "Mağazalar")),
-            );
-        for (ix, (name, icon, tile, url)) in STORES.into_iter().enumerate() {
-            let lead = div()
-                .size(px(21.))
-                .flex_none()
-                .rounded(px(6.))
-                .bg(style::hex(tile))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(style::icon(icon, 15., gpui::white()))
-                .into_any_element();
-            mid = mid.child(
-                Self::side_row(("store", ix), false, lead, name.into(), None)
-                    .h(px(42.))
-                    .text_size(px(14.))
-                    .tooltip({
-                        let t: SharedString = self
-                            .tr("Open the store's page", "Mağazanın sayfasını aç")
-                            .into();
-                        move |_, cx| super::widgets::tip(t.clone(), cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, _| this.open_store_page(url))),
-            );
-        }
+                    .child(self.tr("Tools", "Araçlar")),
+            )
+            .child(self.nav_item(Nav::Shops, "store", None, cx))
+            .child(self.nav_item(Nav::Protons, "layers", None, cx))
+            .child(self.nav_item(Nav::Overlay, "gauge", None, cx))
+            .child(self.nav_item(Nav::Tools, "ellipsis", None, cx));
         mid = mid.child(
             Self::side_row(
                 "to-console",

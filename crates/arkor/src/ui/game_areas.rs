@@ -19,7 +19,7 @@ impl Library {
     /// The title of an area's page (a longer one than its name on the overview).
     fn area_title(&self, tab: GameTab) -> &'static str {
         match tab {
-            GameTab::Smooth => self.tr("Smoothness and performance", "Akıcılık ve performans"),
+            GameTab::Smooth => self.tr("Performance and smoothness", "Performans ve akıcılık"),
             _ => tab.name(self),
         }
     }
@@ -28,8 +28,8 @@ impl Library {
         match tab {
             GameTab::Smooth => self
                 .tr(
-                    "What do you want to improve in the game? Change one setting and try it in the game.",
-                    "Oyunda neyi iyileştirmek istiyorsun? Bir ayarı değiştirip oyunda denemen yeterli.",
+                    "Raise the FPS, smooth the motion or cut the delay. Change one setting at a time and try it in the game.",
+                    "FPS'i artır, hareketi akıcılaştır ya da gecikmeyi azalt. Her seferinde bir ayarı değiştirip oyunda dene.",
                 )
                 .to_string(),
             GameTab::Runtime => match self.global.language {
@@ -42,7 +42,7 @@ impl Library {
         }
     }
 
-    /// An area's page: a card per category, named after the problem it solves.
+    /// An area's page: a card per category, named after what is in it.
     pub(super) fn render_area_home(
         &mut self,
         entry: &LibraryGame,
@@ -190,7 +190,7 @@ impl Library {
                                 style::icon_label_button(
                                     "area-layers",
                                     "plus",
-                                    self.tr("Picture add-ons", "Görüntü eklentileri"),
+                                    self.tr("Other Vulkan layers", "Diğer Vulkan katmanları"),
                                     false,
                                 )
                                 .on_click(cx.listener(|this, _, _, cx| {

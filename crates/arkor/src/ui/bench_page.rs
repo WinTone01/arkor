@@ -445,7 +445,7 @@ impl Library {
                         style::icon_label_button(
                             "bench-smooth",
                             "sliders-horizontal",
-                            self.tr("Smoothness settings", "Akıcılık ayarları"),
+                            self.tr("Performance settings", "Performans ayarları"),
                             false,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {

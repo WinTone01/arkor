@@ -63,7 +63,7 @@ impl GameTab {
         match self {
             GameTab::Overview => lib.tr("Overview", "Genel bakış"),
             GameTab::Game => lib.tr("Game and files", "Oyun ve dosyalar"),
-            GameTab::Smooth => lib.tr("Smoothness", "Akıcılık"),
+            GameTab::Smooth => lib.tr("Performance and smoothness", "Performans ve akıcılık"),
             GameTab::Picture => lib.tr("Picture", "Görüntü"),
             GameTab::Hud => lib.tr("Performance overlay", "Performans göstergesi"),
             GameTab::Runtime => lib.tr("Compatibility", "Uyumluluk"),
@@ -78,11 +78,11 @@ impl GameTab {
         match self {
             GameTab::Overview => lib.tr("Quick settings, how it starts", "Hızlı ayarlar ve nasıl başladığı"),
             GameTab::Game => lib.tr("Saves, cover and shortcuts", "Kayıtlar, kapak ve kısayollar"),
-            GameTab::Smooth => lib.tr("Stutter and input delay", "Takılmalar ve tuş gecikmesi"),
-            GameTab::Picture => lib.tr("Resolution, light and colours", "Çözünürlük, ışık ve renkler"),
+            GameTab::Smooth => lib.tr("Upscaling, frame generation, latency", "Ölçekleme, kare üretimi, gecikme"),
+            GameTab::Picture => lib.tr("Screen, HDR, sharpness and colour", "Ekran, HDR, keskinlik ve renk"),
             GameTab::Hud => lib.tr("Frame rate, temperature and usage", "Kare hızı, sıcaklık ve kullanım"),
-            GameTab::Runtime => lib.tr("The tools that run the game", "Oyunu çalıştıran araçlar"),
-            GameTab::Launch => lib.tr("What happens at start and end", "Açılış ve kapanış işlemleri"),
+            GameTab::Runtime => lib.tr("Proton, fixes, graphics card, gamepad", "Proton, düzeltmeler, ekran kartı, kol"),
+            GameTab::Launch => lib.tr("Options, commands and presets", "Seçenekler, komutlar ve şablonlar"),
             GameTab::Mods => lib.tr("Install and order add-ons", "Eklentileri kur ve sırala"),
             GameTab::Help => lib.tr("Look into a game that won't start", "Açılmayan oyunu incele"),
         }
@@ -100,8 +100,8 @@ impl GameTab {
                 "Adı, kapağı, dosyaları, kayıtları ve kısayolları.",
             ),
             GameTab::Smooth => lib.tr(
-                "More FPS, smoother motion and quicker response. Pick what you want below.",
-                "Daha fazla FPS, daha akıcı hareket ve daha çabuk tepki. Aşağıdan ne istediğini seç.",
+                "Upscaling, frame generation, lower latency and fewer stutters.",
+                "Ölçekleme, kare üretimi, gecikme azaltma ve takılmalara karşı ayarlar.",
             ),
             GameTab::Picture => lib.tr(
                 "Sharpness, colours, resolution and HDR.",
@@ -170,14 +170,14 @@ fn always(_: &Library, _: &LibraryGame) -> bool {
     true
 }
 /// A category inside an area: what the player picks first, before the tools. On the
-/// area's page it is a card named after the problem it solves.
+/// area's page it is a card named after what is in it.
 pub(super) struct Group {
     pub tab: GameTab,
     pub key: &'static str,
     pub icon: &'static str,
     /// The colour of its icon tile on the area's page.
     pub tint: u32,
-    /// The card on the area's page: the problem, in the player's words.
+    /// The card on the area's page: what is in it.
     pub card: (&'static str, &'static str),
     /// The title of its own page.
     pub name: (&'static str, &'static str),
@@ -200,11 +200,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "upscale",
         icon: "monitor",
         tint: VIOLET,
-        card: ("The game runs heavy", "Oyun ağır çalışıyor"),
-        name: ("Lighten the picture load", "Görüntü yükünü azalt"),
+        card: ("Upscaling (DLSS, FSR, XeSS)", "Ölçekleme (DLSS, FSR, XeSS)"),
+        name: ("Upscaling (DLSS, FSR, XeSS)", "Ölçekleme (DLSS, FSR, XeSS)"),
         desc: (
-            "The game can draw a smaller picture and fit it to the screen, so the graphics card has less to do.",
-            "Oyun daha küçük bir görüntü hazırlayıp ekrana sığdırabilir. Böylece ekran kartının yükü azalabilir.",
+            "More FPS by drawing a smaller picture and enlarging it: OptiScaler, newer DLSS and the AMD upscalers.",
+            "Görüntüyü küçük hazırlayıp büyüterek FPS'i artırır: OptiScaler, yeni DLSS ve AMD ölçekleyicileri.",
         ),
         lead: (
             "The game can draw the picture smaller and enlarge it. This can blur some details.",
@@ -222,11 +222,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "framegen",
         icon: "layout-grid",
         tint: TEAL,
-        card: ("Motion looks choppy", "Hareketler kesik görünüyor"),
-        name: ("Frame generation", "Ara kare oluşturma"),
+        card: ("Frame generation", "Kare üretimi (Frame Generation)"),
+        name: ("Frame generation", "Kare üretimi (Frame Generation)"),
         desc: (
-            "If the game already runs steadily, frames added in between can make motion look smoother.",
-            "Oyun zaten düzenli çalışıyorsa araya eklenen kareler hareketleri daha akıcı gösterebilir.",
+            "Multiplies the frame rate with frames added in between: Lossless Scaling, AFMF, MAKO, ANR and the driver's own.",
+            "Araya eklenen karelerle FPS'i katlar: Lossless Scaling, AFMF, MAKO, ANR ve sürücünün kendi kare üretimi.",
         ),
         lead: (
             "Adding a new frame between two pictures can smooth motion. Keys may answer later.",
@@ -244,11 +244,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "latency",
         icon: "mouse-pointer-2",
         tint: ORANGE,
-        card: ("Keys react late", "Tuşlar geç tepki veriyor"),
-        name: ("Quicker response to keys", "Tuşlara daha hızlı tepki"),
+        card: ("Lower latency (Reflex, Anti-Lag)", "Gecikme azaltma (Reflex, Anti-Lag)"),
+        name: ("Lower latency (Reflex, Anti-Lag)", "Gecikme azaltma (Reflex, Anti-Lag)"),
         desc: (
-            "Try to see the result of a key press or mouse move on screen sooner.",
-            "Tuşa bastığında veya fareyi hareket ettirdiğinde sonucu ekranda daha erken görmeyi dene.",
+            "Quicker response to keys and the mouse: NVIDIA Reflex, AMD Anti-Lag and low-latency modes.",
+            "Tuşlara ve fareye daha hızlı tepki: NVIDIA Reflex, AMD Anti-Lag ve düşük gecikme modları.",
         ),
         lead: (
             "Try one option first. To see the result, move the mouse or press a key in the same scene.",
@@ -258,7 +258,7 @@ pub(super) const GROUPS: &[Group] = &[
             "If motion still lags",
             "Hareketler hâlâ gecikiyorsa",
             "If frame generation is on, switch it off and try again. A smoother picture does not always mean a shorter response time.",
-            "Ara kare oluşturma açıksa kapatıp tekrar dene. Daha akıcı bir görüntü her zaman daha kısa tepki süresi sağlamaz.",
+            "Kare üretimi açıksa kapatıp tekrar dene. Daha akıcı bir görüntü her zaman daha kısa tepki süresi sağlamaz.",
         )),
     },
     Group {
@@ -266,11 +266,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "stutter",
         icon: "sliders-horizontal",
         tint: BLUE,
-        card: ("The game stutters now and then", "Oyun ara sıra takılıyor"),
-        name: ("Stutters and power use", "Takılmalar ve güç kullanımı"),
+        card: ("Stutters and power", "Takılmalar ve güç"),
+        name: ("Stutters and power", "Takılmalar ve güç"),
         desc: (
-            "Keep the prepared graphics for short pauses. Set the power use while the game is in the background too.",
-            "Kısa duraksamalar için hazırlanan grafikleri sakla. Oyun arka plandayken güç tüketimini de ayarla.",
+            "Shader cache, CPU speed, keeping the system awake and an idle FPS limit.",
+            "Shader önbelleği, işlemci hızı, uyku engelleme ve boştayken FPS sınırı.",
         ),
         lead: (
             "If it pauses briefly when you enter a new area, try a bigger store for graphics first.",
@@ -283,11 +283,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "screen",
         icon: "monitor",
         tint: VIOLET,
-        card: ("Screen and window", "Ekran ve pencere"),
-        name: ("Screen and window", "Ekran ve pencere"),
+        card: ("Screen, window and HDR", "Ekran, pencere ve HDR"),
+        name: ("Screen, window and HDR", "Ekran, pencere ve HDR"),
         desc: (
-            "Change the size or the fullscreen setting if the game does not fit the screen.",
-            "Oyun ekrana sığmıyorsa boyutu veya tam ekran ayarını değiştir.",
+            "Resolution, fullscreen, HDR and Gamescope.",
+            "Çözünürlük, tam ekran, HDR ve Gamescope.",
         ),
         lead: (
             "Resolution, refresh rate, fullscreen and HDR for this game.",
@@ -300,11 +300,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "effects",
         icon: "sliders-horizontal",
         tint: VIOLET,
-        card: ("Sharpness and edges", "Keskinlik ve kenarlar"),
-        name: ("Sharpness and edges", "Keskinlik ve kenarlar"),
+        card: ("Sharpness and effects", "Keskinlik ve efektler"),
+        name: ("Sharpness and effects", "Keskinlik ve efektler"),
         desc: (
-            "Reduce blur or smooth jagged edges.",
-            "Bulanıklığı azalt veya tırtıklı kenarları yumuşat.",
+            "Sharpening, smoother edges and filters with vkBasalt and ReShade.",
+            "vkBasalt ve ReShade ile keskinleştirme, kenar yumuşatma ve filtreler.",
         ),
         lead: (
             "Effects drawn on top of the game's picture. Change one at a time and look in the game.",
@@ -317,11 +317,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "color",
         icon: "sun",
         tint: VIOLET,
-        card: ("Light and colour", "Işık ve renk"),
-        name: ("Light and colour", "Işık ve renk"),
+        card: ("Colour and brightness", "Renk ve parlaklık"),
+        name: ("Colour and brightness", "Renk ve parlaklık"),
         desc: (
-            "Adjust brightness, contrast and colour strength.",
-            "Parlaklığı, kontrastı ve renk yoğunluğunu düzenle.",
+            "More vivid colours and stronger contrast with vkSumi.",
+            "vkSumi ile daha canlı renkler ve daha güçlü kontrast.",
         ),
         lead: (
             "Make dark scenes easier to read or colours more vivid. The game's own brightness setting comes first.",
@@ -334,11 +334,11 @@ pub(super) const GROUPS: &[Group] = &[
         key: "layers",
         icon: "plus",
         tint: VIOLET,
-        card: ("Picture add-ons", "Görüntü eklentileri"),
-        name: ("Picture add-ons", "Görüntü eklentileri"),
+        card: ("Other Vulkan layers", "Diğer Vulkan katmanları"),
+        name: ("Other Vulkan layers", "Diğer Vulkan katmanları"),
         desc: (
-            "Other picture add-ons installed on this computer.",
-            "Bu bilgisayarda kurulu diğer görüntü eklentileri.",
+            "Other picture add-ons installed on this computer, such as OBS capture.",
+            "Bu bilgisayarda kurulu diğer görüntü eklentileri, ör. OBS yakalama.",
         ),
         lead: (
             "Other picture add-ons installed on this computer. Switch on only the ones you know.",
@@ -351,9 +351,12 @@ pub(super) const GROUPS: &[Group] = &[
         key: "proton",
         icon: "gamepad-2",
         tint: VIOLET,
-        card: ("Version that runs the game", "Oyunu çalıştıran sürüm"),
-        name: ("Version that runs the game", "Oyunu çalıştıran sürüm"),
-        desc: ("Steam and Proton settings", "Steam ve Proton ayarları"),
+        card: ("Proton and DXVK version", "Proton ve DXVK sürümü"),
+        name: ("Proton and DXVK version", "Proton ve DXVK sürümü"),
+        desc: (
+            "The Proton that runs the game, DXVK and VKD3D, Protonfixes and the Steam Linux Runtime.",
+            "Oyunu çalıştıran Proton, DXVK ve VKD3D, Protonfix'ler ve Steam Linux Runtime.",
+        ),
         lead: (
             "Proton lets Windows games run on Linux. Arkor picks one for you; change it only if the game has problems.",
             "Proton, Windows oyunlarının Linux'ta çalışmasını sağlar. Arkor senin için birini seçer; yalnızca oyunda sorun varsa değiştir.",
@@ -365,9 +368,12 @@ pub(super) const GROUPS: &[Group] = &[
         key: "fixes",
         icon: "refresh-cw",
         tint: VIOLET,
-        card: ("Game fixes", "Oyun düzeltmeleri"),
-        name: ("Game fixes", "Oyun düzeltmeleri"),
-        desc: ("Start-up and graphics problems", "Açılış ve grafik sorunları"),
+        card: ("Crash and start-up fixes", "Çökme ve açılma düzeltmeleri"),
+        name: ("Crash and start-up fixes", "Çökme ve açılma düzeltmeleri"),
+        desc: (
+            "Switches for crashes, freezes, a black screen or a game that will not start.",
+            "Çökme, donma, siyah ekran ya da açılmama sorunları için anahtarlar.",
+        ),
         lead: (
             "Switches that help when a game crashes, freezes, shows a black screen or will not start.",
             "Oyun çöktüğünde, donduğunda, siyah ekran verdiğinde ya da açılmadığında yardımcı olan anahtarlar.",
@@ -381,7 +387,10 @@ pub(super) const GROUPS: &[Group] = &[
         tint: VIOLET,
         card: ("Graphics card", "Ekran kartı"),
         name: ("Graphics card", "Ekran kartı"),
-        desc: ("The card the game uses", "Oyunun kullanacağı kart"),
+        desc: (
+            "Which card the game uses, and the driver's options.",
+            "Oyunun kullandığı kart ve sürücü seçenekleri.",
+        ),
         lead: (
             "Which card the game uses, and what it is told about it.",
             "Oyunun hangi kartı kullandığı ve kart hakkında ona ne söylendiği.",
@@ -393,9 +402,12 @@ pub(super) const GROUPS: &[Group] = &[
         key: "pads",
         icon: "mouse-pointer-2",
         tint: VIOLET,
-        card: ("Gamepad and input", "Oyun kolu ve giriş"),
-        name: ("Gamepad and input", "Oyun kolu ve giriş"),
-        desc: ("Keys and devices", "Tuşlar ve cihazlar"),
+        card: ("Gamepad", "Oyun kolu"),
+        name: ("Gamepad", "Oyun kolu"),
+        desc: (
+            "Gamepads not found or with wrong buttons; PlayStation and Xbox pads.",
+            "Bulunmayan ya da tuşları yanlış kollar; PlayStation ve Xbox kolları.",
+        ),
         lead: (
             "Fixes for gamepads that are not found, have the wrong buttons or do not vibrate.",
             "Bulunmayan, tuşları yanlış görünen ya da titreşmeyen kollar için düzeltmeler.",
@@ -407,9 +419,12 @@ pub(super) const GROUPS: &[Group] = &[
         key: "tools",
         icon: "folder-open",
         tint: VIOLET,
-        card: ("Windows tools", "Windows araçları"),
-        name: ("Windows tools", "Windows araçları"),
-        desc: ("For supported games", "Desteklenen oyunlara özel"),
+        card: ("Wine tools and sharing", "Wine araçları ve paylaşım"),
+        name: ("Wine tools and sharing", "Wine araçları ve paylaşım"),
+        desc: (
+            "Wine prefix tools, the sandbox, Discord, OBS and the Epic overlay.",
+            "Wine prefix araçları, yalıtılmış çalıştırma, Discord, OBS ve Epic katmanı.",
+        ),
         lead: (
             "Wine tools, Discord, recording and the Epic overlay.",
             "Wine araçları, Discord, kayıt ve Epic katmanı.",
@@ -630,8 +645,8 @@ pub(super) const FEATURES: &[Feature] = &[
         group: "upscale",
         icon: "sparkles",
         name: (
-            "Upgrade the game's own upscaler",
-            "Oyunun kendi ölçekleyicisini yükselt",
+            "Update DLSS, FSR and XeSS",
+            "DLSS, FSR ve XeSS'i güncelle",
         ),
         desc: (
             "Newer DLSS, FSR 4 or XeSS in games that ship an older one. One click each.",
@@ -647,7 +662,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Smooth,
         group: "framegen",
         icon: "fast-forward",
-        name: ("Driver frame generation", "Sürücünün kare üretimi"),
+        name: ("Driver frame generation (DLSS FG, AFMF)", "Sürücünün kare üretimi (DLSS FG, AFMF)"),
         desc: (
             "Frame generation done by the graphics driver.",
             "Ekran kartı sürücüsünün yaptığı kare üretimi.",
@@ -662,7 +677,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Smooth,
         group: "latency",
         icon: "mouse-pointer-click",
-        name: ("Input delay switches", "Gecikme anahtarları"),
+        name: ("Reflex and Anti-Lag", "Reflex ve Anti-Lag"),
         desc: (
             "Reflex, Anti-Lag and low-latency modes.",
             "Reflex, Anti-Lag ve düşük gecikme modları.",
@@ -677,7 +692,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Smooth,
         group: "stutter",
         icon: "activity",
-        name: ("Stutter switches", "Takılma anahtarları"),
+        name: ("Shader cache and CPU", "Shader önbelleği ve işlemci"),
         desc: (
             "Bigger shader caches and a faster processor while playing.",
             "Daha büyük shader önbelleği ve oynarken daha hızlı işlemci.",
@@ -692,7 +707,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Picture,
         group: "screen",
         icon: "sun",
-        name: ("HDR & window switches", "HDR ve pencere anahtarları"),
+        name: ("HDR and Wayland", "HDR ve Wayland"),
         desc: (
             "HDR, and drawing the window straight on Wayland.",
             "HDR ve pencereyi doğrudan Wayland üzerinde çizme.",
@@ -707,7 +722,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Runtime,
         group: "fixes",
         icon: "bandage",
-        name: ("Fix switches", "Düzeltme anahtarları"),
+        name: ("Problem fix switches", "Sorun düzeltme anahtarları"),
         desc: (
             "Each one fixes a kind of crash, freeze or start-up problem. Try one at a time.",
             "Her biri bir tür çökme, donma ya da açılma sorununu düzeltir. Teker teker dene.",
@@ -722,7 +737,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Runtime,
         group: "gpu",
         icon: "cpu",
-        name: ("Graphics card switches", "Ekran kartı anahtarları"),
+        name: ("Driver options", "Sürücü seçenekleri"),
         desc: (
             "What the game is told about the graphics card, and driver options.",
             "Oyuna ekran kartı hakkında ne söylendiği ve sürücü seçenekleri.",
@@ -737,7 +752,7 @@ pub(super) const FEATURES: &[Feature] = &[
         tab: GameTab::Runtime,
         group: "pads",
         icon: "gamepad-2",
-        name: ("Gamepad switches", "Kol anahtarları"),
+        name: ("Gamepad settings", "Kol ayarları"),
         desc: (
             "SDL, Xbox buttons, PlayStation gamepads.",
             "SDL, Xbox tuşları, PlayStation kolları.",
