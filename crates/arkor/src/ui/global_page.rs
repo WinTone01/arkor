@@ -23,17 +23,60 @@ pub(super) enum SettingsTab {
 }
 
 impl SettingsTab {
+    /// In the order the overview and the list beside each part show them.
     pub(super) const ALL: [SettingsTab; 9] = [
         SettingsTab::General,
         SettingsTab::Appearance,
-        SettingsTab::Defaults,
-        SettingsTab::Integrations,
-        SettingsTab::Backups,
         SettingsTab::Shortcuts,
-        SettingsTab::Privacy,
-        SettingsTab::Clips,
         SettingsTab::Updates,
+        SettingsTab::Defaults,
+        SettingsTab::Clips,
+        SettingsTab::Integrations,
+        SettingsTab::Privacy,
+        SettingsTab::Backups,
     ];
+
+    /// The groups the parts are shown under, by what they are about.
+    pub(super) const GROUPS: [(&'static str, &'static str, &'static [SettingsTab]); 3] = [
+        (
+            "Arkor",
+            "Arkor",
+            &[
+                SettingsTab::General,
+                SettingsTab::Appearance,
+                SettingsTab::Shortcuts,
+                SettingsTab::Updates,
+            ],
+        ),
+        (
+            "Games",
+            "Oyunlar",
+            &[SettingsTab::Defaults, SettingsTab::Clips],
+        ),
+        (
+            "Connections and data",
+            "Bağlantılar ve veriler",
+            &[
+                SettingsTab::Integrations,
+                SettingsTab::Privacy,
+                SettingsTab::Backups,
+            ],
+        ),
+    ];
+
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            SettingsTab::General => "settings-2",
+            SettingsTab::Appearance => "palette",
+            SettingsTab::Shortcuts => "keyboard",
+            SettingsTab::Updates => "refresh-cw",
+            SettingsTab::Defaults => "gamepad-2",
+            SettingsTab::Clips => "circle-play",
+            SettingsTab::Integrations => "link",
+            SettingsTab::Privacy => "eye-off",
+            SettingsTab::Backups => "archive",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -192,27 +235,6 @@ impl Library {
 
         use super::style;
         let tab = self.settings_tab;
-        let entries = vec![
-            style::NavEntry::new("settings", self.tr("General", "Genel")),
-            style::NavEntry::new("palette", self.tr("Appearance", "Görünüm")),
-            style::NavEntry::new("gamepad-2", self.tr("Game defaults", "Oyun varsayılanları")),
-            style::NavEntry::new("plug", self.tr("Integrations", "Entegrasyonlar")),
-            style::NavEntry::new("archive", self.tr("Backups", "Yedekleme")),
-            style::NavEntry::new(
-                "keyboard",
-                self.tr("Keyboard shortcuts", "Klavye kısayolları"),
-            ),
-        ];
-        let nav = style::side_nav(
-            "settings-tab",
-            entries,
-            Some(tab as usize),
-            cx,
-            |this, i, cx| {
-                this.settings_tab = SettingsTab::ALL[i];
-                cx.notify();
-            },
-        );
         let switch = |id: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Self)| {
             widgets::switch(on)
                 .id(id)
@@ -257,12 +279,14 @@ impl Library {
                             })),
                         )
                     });
-                let rows = vec![
+                let language = vec![
                     row(
                         self.tr("Interface language", "Arayüz dili"),
                         self.tr("Used in menus and messages.", "Menülerde ve mesajlarda kullanılan dil."),
                         languages.into_any_element(),
                     ),
+                ];
+                let starting = vec![
                     row(
                         self.tr("Open with the computer", "Bilgisayarla birlikte aç"),
                         self.tr("Arkor starts in the background, in the tray.", "Arkor arka planda, tepside başlar."),
@@ -308,6 +332,8 @@ impl Library {
                         })
                         .into_any_element(),
                     ),
+                ];
+                let disk = vec![
                     style::row(
                         self.tr("Games folder", "Oyun klasörü"),
                         format!(
@@ -328,74 +354,39 @@ impl Library {
                             }))
                             .into_any_element(),
                     ),
-                ];
-                style::rows_card(None, rows)
+                                ];
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.))
+                    .child(style::rows_card(Some(self.tr("Language", "Dil").into()), language))
+                    .child(style::rows_card(
+                        Some(self.tr("Starting and closing", "Açılış ve kapanış").into()),
+                        starting,
+                    ))
+                    .child(style::rows_card(
+                        Some(self.tr("Games and disk", "Oyunlar ve disk").into()),
+                        disk,
+                    ))
             }
             SettingsTab::Privacy => {
                 let has_pin = self.global.hidden_pin.is_some();
-                let sync = self
-                    .global
-                    .sync
-                    .folder
-                    .as_ref()
-                    .map(|f| f.display().to_string());
-                let info_on = !self.global.no_game_info;
+                let hidden = self.library.games.iter().filter(|g| g.hidden).count();
                 let rows = vec![
                     style::row(
                         self.tr("Hidden games", "Gizli oyunlar"),
-                        if has_pin {
-                            self.tr("A PIN is asked before they show.", "Gösterirken PIN isteniyor.")
-                        } else {
-                            self.tr("No PIN yet: set one below.", "Henüz PIN yok: aşağıdan oluştur.")
+                        match (hidden, self.global.language == super::Language::Tr) {
+                            (0, false) => "No game is hidden.".to_string(),
+                            (0, true) => "Gizlenmiş oyun yok.".to_string(),
+                            (n, false) => format!("{n} hidden from My games."),
+                            (n, true) => format!("{n} oyun Oyunlarım'dan gizli."),
                         },
                         Some(
                             style::tag(
                                 if has_pin { self.tr("PIN on", "PIN açık") } else { self.tr("No PIN", "PIN yok") },
-                                if has_pin { style::pal::accent() } else { style::pal::muted() },
+                                if has_pin { style::pal::success() } else { style::pal::muted() },
                             )
                             .into_any_element(),
-                        ),
-                    )
-                    .into_any_element(),
-                    style::row(
-                        self.tr("Sync with a folder", "Klasörle eşitle"),
-                        sync.unwrap_or_else(|| {
-                            self.tr("Choose a folder your computers share.", "Bilgisayarların paylaştığı bir klasör seç.").into()
-                        }),
-                        Some(
-                            style::tag(
-                                if self.global.sync.folder.is_some() { self.tr("On", "Açık") } else { self.tr("Off", "Kapalı") },
-                                style::pal::accent(),
-                            )
-                            .into_any_element(),
-                        ),
-                    )
-                    .into_any_element(),
-                    style::row(
-                        self.tr("Cloud storage", "Bulut depolama"),
-                        self.tr("Optional rclone connection.", "İsteğe bağlı rclone bağlantısı."),
-                        Some(
-                            style::tag(
-                                if self.global.sync.rclone.is_some() { self.tr("Connected", "Bağlı") } else { self.tr("Not connected", "Bağlı değil") },
-                                style::pal::accent(),
-                            )
-                            .into_any_element(),
-                        ),
-                    )
-                    .into_any_element(),
-                    style::row(
-                        self.tr("Game information", "Oyun bilgileri"),
-                        self.tr("Fetch descriptions and pictures from the internet.", "İnternetten açıklamaları ve görselleri getir."),
-                        Some(
-                            widgets::switch(info_on)
-                                .id("privacy-info")
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.global.no_game_info = info_on;
-                                    this.save();
-                                    cx.notify();
-                                }))
-                                .into_any_element(),
                         ),
                     )
                     .into_any_element(),
@@ -403,10 +394,10 @@ impl Library {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap(px(20.))
                     .child(style::rows_card(None, rows))
                     .child(self.render_pin_settings(cx))
-                    .child(self.render_sync_settings(cx))
+                    .child(self.render_info_settings(cx))
             }
             SettingsTab::Clips => self.render_clips(cx),
             SettingsTab::Updates => self.render_updates_settings(cx),
@@ -415,14 +406,12 @@ impl Library {
             SettingsTab::Integrations => div()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap(px(20.))
                 .child(self.render_links_summary(cx))
                 .child(
                     widgets::section(self.tr("Cover art (SteamGridDB)", "Kapak resimleri (SteamGridDB)"))
                         .child(sgdb),
                 )
-                .child(self.render_info_settings(cx))
-                .child(self.render_sync_settings(cx))
                 .child(
                     widgets::section("Discord")
                         .child(widgets::label(self.tr(
@@ -431,25 +420,98 @@ impl Library {
                         )))
                         .child(discord_id),
                 ),
-            SettingsTab::Backups => self.render_backup(cx),
+            SettingsTab::Backups => div()
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .child(self.render_backup(cx))
+                .child(self.render_sync_settings(cx)),
             SettingsTab::Shortcuts => self.render_shortcut_list(),
         };
-        // The Settings overview leads here; each part is its own page.
-        let _ = nav;
-        let (title, _) = self.settings_tab_text(tab);
-        div()
+        let (title, lead) = self.settings_tab_text(tab);
+        let page = div()
+            .flex_1()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap(px(24.))
-            .child(style::page_head(
-                title,
-                self.tr(
-                    "These choices apply across Arkor.",
-                    "Bu tercihler Arkor genelinde geçerlidir.",
-                ),
-                None,
-            ))
-            .child(content)
+            .child(style::page_head(title, lead, None))
+            .child(content);
+        // Wide windows list the other parts beside the page, narrow ones above it.
+        if self.viewport_w >= 1240. {
+            // The page around lays its children out in a column: the row goes inside one.
+            div().child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap(px(28.))
+                    .child(self.settings_rail(cx))
+                    .child(page),
+            )
+        } else {
+            let entries = SettingsTab::ALL
+                .into_iter()
+                .map(|t| style::NavEntry::new(t.icon(), self.settings_tab_text(t).0))
+                .collect();
+            let selected = SettingsTab::ALL.iter().position(|t| *t == tab);
+            let nav = style::side_nav("settings-tab", entries, selected, cx, |this, i, cx| {
+                this.settings_tab = SettingsTab::ALL[i];
+                cx.notify();
+            });
+            div().flex().flex_col().gap(px(20.)).child(nav).child(page)
+        }
+    }
+
+    /// Every settings part under its group, the open one marked.
+    fn settings_rail(&self, cx: &mut Context<Self>) -> Div {
+        use super::style::{self, pal};
+        let mut rail = div().w(px(220.)).flex_none().flex().flex_col().gap(px(2.));
+        for (g, (en, tr, tabs)) in SettingsTab::GROUPS.into_iter().enumerate() {
+            rail = rail.child(
+                div()
+                    .when(g > 0, |d| d.mt(px(14.)))
+                    .px(px(12.))
+                    .pb(px(6.))
+                    .text_xs()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(pal::muted())
+                    .child(self.tr(en, tr).to_uppercase()),
+            );
+            for &t in tabs {
+                let on = t == self.settings_tab;
+                let ix = SettingsTab::ALL.iter().position(|x| *x == t).unwrap_or(0);
+                rail = rail.child(
+                    div()
+                        .id(("settings-rail", ix))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .h(px(38.))
+                        .px(px(12.))
+                        .rounded(px(10.))
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .when(on, |d| d.bg(pal::accent_soft()).text_color(pal::accent_light()))
+                        .when(!on, |d| {
+                            d.text_color(pal::text_soft())
+                                .hover(|h| h.bg(pal::raised()).text_color(pal::text()))
+                        })
+                        .child(style::icon(
+                            t.icon(),
+                            16.,
+                            if on { pal::accent_light() } else { pal::muted() },
+                        ))
+                        .child(self.settings_tab_text(t).0)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.settings_tab = t;
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        rail
     }
 
     /// Applies the theme and accent from the settings (System follows the window's appearance).
@@ -559,17 +621,6 @@ impl Library {
         let sunshine_found = arkor_launch::sunshine::config().is_some();
         let rows = vec![
             style::row(
-                self.tr("Stores", "Mağazalar"),
-                "Steam, Epic Games, GOG, Amazon Games.",
-                Some(
-                    style::go_button("links-stores", self.tr("Accounts", "Hesaplar"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.go(super::shell::Nav::Shops, cx);
-                        }))
-                        .into_any_element(),
-                ),
-            ),
-            style::row(
                 "SteamGridDB",
                 self.tr("An API key for custom covers (below).", "Özel oyun kapakları için API anahtarı (aşağıda)."),
                 Some(tag(if has_sgdb { self.tr("Key added", "Anahtar eklendi") } else { self.tr("Add a key", "Anahtar ekle") })),
@@ -629,7 +680,10 @@ impl Library {
                 }),
             ),
         ];
-        style::rows_card(None, rows.into_iter().map(|r| r.into_any_element()).collect())
+        style::rows_card(
+            Some(self.tr("Services", "Hizmetler").into()),
+            rows.into_iter().map(|r| r.into_any_element()).collect(),
+        )
     }
 
     fn render_shortcut_list(&self) -> Div {

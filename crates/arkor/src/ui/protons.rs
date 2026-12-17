@@ -202,92 +202,6 @@ impl Library {
         .into_any_element()
     }
 
-    /// umu-launcher, anti-cheat, the Steam Linux Runtime and a Proton: their state,
-    /// installed by Arkor itself. Shown on the Downloads page.
-    pub(super) fn render_required(&self, protons: usize, cx: &mut Context<Self>) -> Div {
-        use super::style::{self, pal};
-        let ac = tools::anticheat();
-        let ours = tools::components_dir().ok();
-        let ac_text = match (&ac.eac, &ac.battleye) {
-            (Some(e), Some(_)) if ours.as_ref().is_some_and(|d| e.starts_with(d)) => format!(
-                "{} {}",
-                self.tr("Faugus' copy", "Faugus'un kopyası"),
-                components::anticheat_version().unwrap_or_default()
-            ),
-            (Some(_), Some(_)) => self.tr("Steam's runtimes", "Steam'in runtime'ları").into(),
-            _ => String::new(),
-        };
-        let umu_text = match components::umu_version() {
-            Some(v) => format!("{} {v}", self.tr("Faugus' build", "Faugus derlemesi")),
-            None if which_umu() => self.tr("System's umu-run", "Sistemin umu-run'ı").into(),
-            None => String::new(),
-        };
-        let runtime_text = components::runtime_version()
-            .map(|v| format!("SteamRT4 {v}"))
-            .unwrap_or_default();
-        let proton_text = if protons > 0 {
-            format!("{protons} {}", self.tr("installed", "kurulu"))
-        } else {
-            String::new()
-        };
-        let step = self.required.step.clone();
-        let row = |name: &'static str, ok_text: String, ix: usize| {
-            let ok = !ok_text.is_empty();
-            let busy = step.as_deref() == Some(name)
-                || (ix == 2 && step.as_deref().is_some_and(|s| s.contains("Latest")));
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .py_1()
-                .child(if busy {
-                    style::icon("loader", 16., pal::accent_light())
-                } else if ok {
-                    style::icon("circle-check", 16., pal::success())
-                } else {
-                    style::icon("circle-alert", 16., pal::warning())
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(name),
-                )
-                .child(widgets::label(if busy {
-                    self.tr("Installing…", "Kuruluyor…").to_string()
-                } else if ok {
-                    ok_text
-                } else {
-                    self.tr("Missing", "Eksik").to_string()
-                }))
-        };
-        let mut card = widgets::section(self.tr("Required for games", "Oyunlar için gerekli"))
-            .child(row("umu-launcher", umu_text, 0))
-            .child(widgets::divider())
-            .child(row("Steam Linux Runtime", runtime_text, 3))
-            .child(widgets::divider())
-            .child(row("EasyAntiCheat & BattlEye", ac_text, 1))
-            .child(widgets::divider())
-            .child(row("Proton", proton_text, 2));
-        if let Some(e) = &self.required.error {
-            card = card
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(pal::warning())
-                        .child(format!("⚠ {e}")),
-                )
-                .child(
-                    div().flex().child(
-                        style::button("required-retry", self.tr("Try again", "Yeniden dene"), true)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.ensure_required(false, cx)),
-                            ),
-                    ),
-                );
-        }
-        card
-    }
 
     pub(super) fn render_protons(&mut self, cx: &mut Context<Self>) -> Div {
         use super::style::{self, pal};
@@ -433,7 +347,7 @@ impl Library {
 }
 
 /// Whether the system has its own umu-run.
-fn which_umu() -> bool {
+pub(super) fn which_umu() -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("umu-run").is_file()))
 }

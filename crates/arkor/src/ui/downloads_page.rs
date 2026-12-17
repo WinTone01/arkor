@@ -476,6 +476,25 @@ impl Library {
         }
     }
 
+    /// Whether updates were looked for since Arkor started.
+    pub(super) fn downloads_checked(&self) -> bool {
+        self.downloads.checked
+    }
+
+    /// Removes the newest download of the tool known by `key` (in the background).
+    pub(super) fn remove_tool(&mut self, key: &str, cx: &mut Context<Self>) {
+        let row = self.tool_rows().into_iter().find(|r| r.key == key);
+        if let Some(Row {
+            key,
+            title,
+            remove: Some(remove),
+            ..
+        }) = row
+        {
+            self.downloads_job(key, title, remove(), cx);
+        }
+    }
+
     pub(super) fn downloads_checking(&self) -> bool {
         self.downloads.checking
     }
@@ -809,15 +828,12 @@ impl Library {
                 ),
             ),
             DlTab::Queue => self.downloads_queue_tab(cx),
-            DlTab::Updates => {
-                let protons = tools::installed_protons().len();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(24.))
-                    .child(self.updates_card(cx))
-                    .child(self.render_required(protons, cx))
-            }
+            DlTab::Updates => div()
+                .flex()
+                .flex_col()
+                .gap(px(28.))
+                .child(self.updates_card(cx))
+                .child(self.every_tool_versions(cx)),
             DlTab::Tools => self.downloads_tools_tab(rows, cx),
             DlTab::Storage => self.render_storage(cx),
         };
@@ -830,56 +846,48 @@ impl Library {
             .child(body)
     }
 
-    /// Everything Arkor downloaded, by kind, and the optional system programs.
+    /// What games need (with the Proton builds), then every other tool under its kind.
     fn downloads_tools_tab(&mut self, rows: Vec<Row>, cx: &mut Context<Self>) -> Div {
-        let count = |f: Filter| rows.iter().filter(|r| r.filter == f).count();
-        let current = match self.downloads.filter {
-            Filter::All => Filter::Proton,
-            f => f,
-        };
-        let kinds: [(Filter, &'static str, Option<usize>); 4] = [
-            (Filter::Proton, "Proton", Some(count(Filter::Proton))),
-            (
-                Filter::Layers,
-                self.tr("Vulkan layers", "Vulkan katmanları"),
-                Some(count(Filter::Layers)),
-            ),
-            (Filter::Mods, self.tr("Game mods", "Oyun modları"), Some(count(Filter::Mods))),
-            (Filter::Tools, self.tr("System tools", "Sistem araçları"), None),
-        ];
-        let mut chips = div().flex().flex_wrap().gap(px(8.));
-        for (ix, (f, label, n)) in kinds.into_iter().enumerate() {
-            let text = match n {
-                Some(n) => format!("{label} · {n}"),
-                None => label.to_string(),
-            };
-            chips = chips.child(widgets::chip(("dl-kind", ix), text, f == current).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.downloads.filter = f;
-                    cx.notify();
-                }),
-            ));
-        }
-        let mut out = div().flex().flex_col().gap(px(16.)).child(chips);
-        if current == Filter::Tools {
-            return out.child(self.render_system_tools(cx));
-        }
-        let shown: Vec<Row> = rows.into_iter().filter(|r| r.filter == current).collect();
-        out = out.child(widgets::label(self.tr(
-            "Removing a tool does not change games it was installed into.",
-            "Bir aracı silmek, kurulduğu oyunları değiştirmez.",
-        )));
-        if shown.is_empty() {
-            out.child(style::note(
-                self.tr("Nothing here yet", "Henüz bir şey yok"),
+        let protons: Vec<Row> = rows.into_iter().filter(|r| r.filter == Filter::Proton).collect();
+        let n = protons.len();
+        let list = if protons.is_empty() {
+            style::note(
+                self.tr("No Proton build yet", "Henüz Proton derlemesi yok"),
                 self.tr(
-                    "Proton builds and the tools you download from a game's page (e.g. OptiScaler, MAKO) appear here.",
-                    "Proton derlemeleri ve bir oyunun sayfasından indirdiğin araçlar (ör. OptiScaler, MAKO) burada görünür.",
+                    "Compatibility versions downloads one; Arkor also gets one by itself the first time a game needs it.",
+                    "Uyumluluk sürümleri'nden indirilebilir; bir oyun ilk kez gerektiğinde Arkor kendisi de indirir.",
                 ),
-            ))
+            )
         } else {
-            out.child(self.installed_list(shown, cx))
-        }
+            self.installed_list(protons, cx)
+        };
+        let proton_list = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(style::icon("wine", 16., pal::accent_light()))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(self.tr("Proton builds", "Proton derlemeleri")),
+                    )
+                    .child(style::tag(n.to_string(), pal::accent()))
+                    .child(div().flex_1())
+                    .child(
+                        style::go_button("tools-protons", self.tr("More versions", "Başka sürümler"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.go(super::shell::Nav::Protons, cx)
+                            })),
+                    ),
+            )
+            .child(list);
+        self.tools_by_kind(proton_list, cx)
     }
 }
 

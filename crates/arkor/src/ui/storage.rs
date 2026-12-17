@@ -9,8 +9,13 @@ use gpui::{Context, Div, div, prelude::*, px};
 use super::style::{self, pal};
 use super::{Library, widgets};
 
-/// Disks, games by size (name, folder, bytes), leftovers.
-type Measured = (Vec<Disk>, Vec<(String, PathBuf, u64)>, Vec<Leftover>);
+/// Disks, games by size (name, folder, bytes), leftovers, Arkor's own files.
+type Measured = (
+    Vec<Disk>,
+    Vec<(String, PathBuf, u64)>,
+    Vec<Leftover>,
+    super::storage_chart::Parts,
+);
 
 #[derive(Default)]
 pub(super) struct StorageUi {
@@ -31,7 +36,8 @@ impl Library {
             dirs::home_dir().unwrap_or_default(),
             self.global.games_dir(),
         ];
-        paths.push(self.global.prefixes_dir());
+        let prefixes = self.global.prefixes_dir();
+        paths.push(prefixes.clone());
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let data = bg
@@ -40,6 +46,7 @@ impl Library {
                         storage::disks(&paths),
                         storage::game_sizes(),
                         storage::leftovers(),
+                        super::storage_chart::measure(prefixes),
                     )
                 })
                 .await;
@@ -57,7 +64,7 @@ impl Library {
         if self.storage.data.is_none() {
             self.storage_scan(cx);
         }
-        let (disks, _, _) = self.storage.data.as_ref()?;
+        let (disks, _, _, _) = self.storage.data.as_ref()?;
         let games = self.global.games_dir();
         let disk = disks
             .iter()
@@ -71,7 +78,7 @@ impl Library {
         if self.storage.data.is_none() {
             self.storage_scan(cx);
         }
-        let Some((disks, games, leftovers)) = self.storage.data.clone() else {
+        let Some((disks, games, leftovers, parts)) = self.storage.data.clone() else {
             return style::card()
                 .p(px(24.))
                 .child(widgets::label(self.tr("Measuring…", "Ölçülüyor…")));
@@ -300,13 +307,28 @@ impl Library {
                     ),
             );
         }
-        card.child(div().flex().child(
+        let card = card.child(div().flex().child(
             widgets::chip("st-again", self.tr("Measure again", "Yeniden ölç"), false).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.storage.data = None;
                     cx.notify();
                 }),
             ),
-        ))
+        ));
+        let game_bytes = games.iter().map(|(_, _, b)| *b).sum();
+        let charts = self.storage_charts(&parts, game_bytes, main.as_ref().map(|d| d.free), cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(charts)
+            .child(
+                div()
+                    .pt(px(4.))
+                    .text_lg()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(self.tr("Disks and games", "Diskler ve oyunlar")),
+            )
+            .child(card)
     }
 }

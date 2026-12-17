@@ -156,9 +156,9 @@ impl Library {
             .gap(px(20.))
             .child(
                 div().flex().child(
-                    style::back_link("shop-back", self.nav_title(super::shell::Nav::Settings))
+                    style::back_link("shop-back", self.nav_title(super::shell::Nav::Library))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.go(super::shell::Nav::Settings, cx)
+                            this.go(super::shell::Nav::Library, cx)
                         })),
                 ),
             )
@@ -279,7 +279,7 @@ impl Library {
     }
 
     /// One store on the All page: who is logged in, or the way to log in.
-    fn account_card(&mut self, shop: Shop, cx: &mut Context<Self>) -> Div {
+    pub(super) fn account_card(&mut self, shop: Shop, cx: &mut Context<Self>) -> Div {
         let ended = self
             .shops
             .errors
@@ -307,6 +307,24 @@ impl Library {
                 .on_click(cx.listener(move |this, _, _, cx| this.shop_login(shop, cx)))
                 .into_any_element()
             })
+    }
+
+    /// My games' store accounts: each store's square mark, who is logged in and how many
+    /// games, or the way to log in.
+    pub(super) fn store_strip(&mut self, cx: &mut Context<Self>) -> Div {
+        let wide = self.viewport_w >= 1180.;
+        let mut grid = div().flex().flex_wrap().gap(px(12.));
+        for shop in Shop::ALL {
+            grid = grid.child(
+                div()
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_w(px(if wide { 200. } else { 260. }))
+                    .flex()
+                    .child(self.account_card(shop, cx).flex_1()),
+            );
+        }
+        grid
     }
 
     fn account_text(&self, shop: Shop) -> Div {

@@ -24,11 +24,11 @@ impl Library {
         match self.selection? {
             Selection::Global if self.global_hud_tab => None,
             Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
-            Selection::Bench | Selection::System | Selection::Required => {
+            Selection::Bench | Selection::Required => {
                 Some((self.nav_title(Nav::Tools), Nav::Tools))
             }
-            Selection::Protons | Selection::Friends => None,
-            Selection::Shops => Some((self.nav_title(Nav::Settings), Nav::Settings)),
+            Selection::Protons | Selection::Friends | Selection::System => None,
+            Selection::Shops => Some(library),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
             Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {
@@ -46,39 +46,63 @@ impl Library {
         match tab {
             SettingsTab::General => (
                 self.tr("General", "Genel"),
-                self.tr("Language, starting and the window", "Dil, açılış ve pencere"),
+                self.tr(
+                    "Language, what happens when Arkor opens and closes, and where games go.",
+                    "Dil, Arkor açılırken ve kapanırken olanlar, oyunların kurulacağı yer.",
+                ),
             ),
             SettingsTab::Appearance => (
                 self.tr("Appearance", "Görünüm"),
-                self.tr("Themes, colours and effects", "Temalar, renkler ve efektler"),
+                self.tr(
+                    "Themes, colours, text size, motion and sound.",
+                    "Temalar, renkler, yazı boyutu, hareket ve ses.",
+                ),
             ),
             SettingsTab::Defaults => (
                 self.tr("Game defaults", "Oyun varsayılanları"),
-                self.tr("What every game gets", "Tüm oyunlar için tercihler"),
+                self.tr(
+                    "Proton, overlay and fixes every game starts with, unless it has its own.",
+                    "Kendi ayarı olmayan her oyunun başladığı Proton, gösterge ve düzeltmeler.",
+                ),
             ),
             SettingsTab::Integrations => (
                 self.tr("Connections", "Bağlantılar"),
-                self.tr("Covers, accounts and Discord", "Kapaklar, hesaplar ve Discord"),
+                self.tr(
+                    "SteamGridDB covers, Discord, Sunshine streaming and achievements.",
+                    "SteamGridDB kapakları, Discord, Sunshine yayını ve başarımlar.",
+                ),
             ),
             SettingsTab::Backups => (
-                self.tr("Backups", "Yedekleme"),
-                self.tr("Keep your settings safe", "Ayarlarını koru"),
+                self.tr("Backups and sync", "Yedekleme ve eşitleme"),
+                self.tr(
+                    "Automatic backups, and the same settings on every computer.",
+                    "Otomatik yedekler ve her bilgisayarda aynı ayarlar.",
+                ),
             ),
             SettingsTab::Shortcuts => (
                 self.tr("Keyboard shortcuts", "Klavye kısayolları"),
-                self.tr("Quick keys on the keyboard", "Klavyeyle hızlı erişim"),
+                self.tr("Every key Arkor understands.", "Arkor'un tanıdığı tüm tuşlar."),
             ),
             SettingsTab::Privacy => (
-                self.tr("Privacy and sync", "Gizlilik ve eşitleme"),
-                self.tr("Hidden games and devices", "Gizli oyunlar ve cihazlar"),
+                self.tr("Privacy", "Gizlilik"),
+                self.tr(
+                    "Hidden games, their PIN and what Arkor looks up online.",
+                    "Gizli oyunlar, PIN'i ve Arkor'un internetten getirdikleri.",
+                ),
             ),
             SettingsTab::Clips => (
                 self.tr("Game clips", "Oyun klipleri"),
-                self.tr("Sound and recording length", "Ses ve kayıt süresi"),
+                self.tr(
+                    "Record the last moments of a game: length, sound and keys.",
+                    "Oyunun son anlarını kaydet: süre, ses ve tuşlar.",
+                ),
             ),
             SettingsTab::Updates => (
                 self.tr("Arkor updates", "Arkor güncellemeleri"),
-                self.tr("Version and how often to check", "Sürüm ve denetleme sıklığı"),
+                self.tr(
+                    "The version you have and how often to look for a new one.",
+                    "Kullandığın sürüm ve yenisinin ne sıklıkla aranacağı.",
+                ),
             ),
         }
     }
@@ -160,6 +184,27 @@ impl Library {
         self.hub_grid_max(cards, 3)
     }
 
+    /// Cards `cols` to a row on a window wide enough, every card the same width.
+    fn hub_grid_cols(&self, cards: Vec<gpui::AnyElement>, cols: usize) -> Div {
+        let per_row = if self.viewport_w >= 860. { cols } else { 1 };
+        let mut grid = div().flex().flex_col().gap(px(16.));
+        let mut cards = cards.into_iter().peekable();
+        while cards.peek().is_some() {
+            let mut row = div().flex().gap(px(16.));
+            let cell = || div().flex_1().flex_basis(px(0.)).min_w_0().flex();
+            let mut n = 0;
+            for card in cards.by_ref().take(per_row) {
+                row = row.child(cell().child(card));
+                n += 1;
+            }
+            for _ in n..per_row {
+                row = row.child(cell());
+            }
+            grid = grid.child(row);
+        }
+        grid
+    }
+
     /// Cards at most `max` to a row.
     pub(super) fn hub_grid_max(&self, cards: Vec<gpui::AnyElement>, max: usize) -> Div {
         let per_row = max.min(if self.viewport_w >= 1180. {
@@ -198,12 +243,6 @@ impl Library {
                 self.tr("Compare the results", "Sonuçları karşılaştır"),
             ),
             (
-                "monitor",
-                Goes::Nav(Nav::System),
-                self.nav_title(Nav::System),
-                self.tr("Hardware and storage", "Donanım ve depolama"),
-            ),
-            (
                 "check",
                 Goes::RequiredTools,
                 self.tr("Required tools", "Gereken araçlar"),
@@ -230,8 +269,8 @@ impl Library {
             .child(style::page_head(
                 self.nav_title(Nav::Tools),
                 self.tr(
-                    "Tools you need now and then: measurements, your computer and backups.",
-                    "Ara sıra gereken araçlar: ölçümler, bilgisayarın ve yedekler.",
+                    "Tools you need now and then: measurements, checks and backups.",
+                    "Ara sıra gereken araçlar: ölçümler, denetimler ve yedekler.",
                 ),
                 None,
             ))
@@ -250,46 +289,8 @@ impl Library {
     }
 
     pub(super) fn render_settings_hub(&mut self, cx: &mut Context<Self>) -> Div {
-        let icons = [
-            "settings-2",
-            "monitor",
-            "gamepad-2",
-            "link",
-            "hard-drive",
-            "list",
-            "folder-open",
-            "circle-play",
-            "refresh-cw",
-        ];
-        let mut cards = Vec::new();
-        for (ix, tab) in SettingsTab::ALL.into_iter().enumerate() {
-            let (title, note) = self.settings_tab_text(tab);
-            cards.push(
-                self.hub_card(
-                    ("settings-card", ix),
-                    icons[ix],
-                    title,
-                    note,
-                    Goes::Settings(tab),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        // Signing in to the stores (their games then show in My games).
-        cards.push(
-            self.hub_card(
-                ("settings-card", cards.len()),
-                "store",
-                self.tr("Store accounts", "Mağaza hesapları"),
-                self.tr("Steam, Epic, GOG and Amazon", "Steam, Epic, GOG ve Amazon"),
-                Goes::Nav(Nav::Shops),
-                cx,
-            )
-            .into_any_element(),
-        );
         let update = self.app_update.available.is_some();
-        div()
+        let mut page = div()
             .flex()
             .flex_col()
             .gap(px(24.))
@@ -300,18 +301,50 @@ impl Library {
                     "Arkor'u kendi kullanımına göre düzenle.",
                 ),
                 None,
-            ))
-            .child(self.hub_grid(cards))
-            .when(update, |d| {
-                d.child(
-                    div()
-                        .text_sm()
-                        .text_color(pal::muted())
-                        .child(self.tr(
-                            "A newer Arkor is ready: Arkor updates shows it.",
-                            "Arkor'un yeni sürümü hazır: Arkor güncellemeleri'nde görünür.",
-                        )),
-                )
-            })
+            ));
+        // The parts under what they are about, so each is found by its group.
+        for (g, (en, tr, tabs)) in SettingsTab::GROUPS.into_iter().enumerate() {
+            let mut cards = Vec::new();
+            for &tab in tabs {
+                let ix = SettingsTab::ALL.iter().position(|t| *t == tab).unwrap_or(g);
+                let (title, note) = self.settings_tab_text(tab);
+                cards.push(
+                    self.hub_card(
+                        ("settings-card", ix),
+                        tab.icon(),
+                        title,
+                        note,
+                        Goes::Settings(tab),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal::muted())
+                            .child(self.tr(en, tr).to_uppercase()),
+                    )
+                    .child(self.hub_grid_cols(cards, if self.viewport_w >= 1320. { 4 } else { 2 })),
+            );
+        }
+        page.when(update, |d| {
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(pal::muted())
+                    .child(self.tr(
+                        "A newer Arkor is ready: Arkor updates shows it.",
+                        "Arkor'un yeni sürümü hazır: Arkor güncellemeleri'nde görünür.",
+                    )),
+            )
+        })
     }
 }

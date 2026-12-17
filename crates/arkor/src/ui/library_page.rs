@@ -88,7 +88,15 @@ impl Library {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(pal::muted())
-                    .child(self.visible.len().to_string()),
+                    .child(
+                        // Everything owned when nothing is filtered, else what is shown.
+                        if self.active_filters().is_empty() && self.search_text.trim().is_empty() {
+                            self.owned_total()
+                        } else {
+                            self.visible.len() + self.owned_rest().len()
+                        }
+                        .to_string(),
+                    ),
             )
             .child(div().flex_1())
             .child(

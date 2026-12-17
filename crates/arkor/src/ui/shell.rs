@@ -123,16 +123,14 @@ impl Library {
     pub(super) fn in_tools(&self) -> bool {
         matches!(
             self.selection,
-            Some(
-                Selection::Tools | Selection::Required | Selection::Bench | Selection::System
-            )
+            Some(Selection::Tools | Selection::Required | Selection::Bench)
         )
     }
 
     fn in_library(&self) -> bool {
         matches!(
             self.selection,
-            None | Some(Selection::Grid) | Some(Selection::Game(_)) | Some(Selection::Add)
+            None | Some(Selection::Grid | Selection::Game(_) | Selection::Add | Selection::Shops)
         )
     }
 
@@ -147,7 +145,7 @@ impl Library {
             Nav::Protons => self.selection == Some(Selection::Protons),
             Nav::Overlay => self.selection == Some(Selection::Global) && self.global_hud_tab,
             Nav::Settings => {
-                matches!(self.selection, Some(Selection::SettingsHome | Selection::Shops))
+                self.selection == Some(Selection::SettingsHome)
                     || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
             }
             _ => false,
@@ -307,22 +305,20 @@ impl Library {
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> Div {
         let separator = || div().h(px(1.)).flex_none().my(px(10.)).bg(pal::border());
-        let all = self.library.games.iter().filter(|g| !g.hidden).count();
+        // Every game owned: the library's and the stores' not installed yet.
+        let all = self.owned_total();
         let downloading = arkor_launch::progress::list()
             .iter()
             .filter(|e| e.phase != arkor_launch::progress::Phase::Preparing)
             .count();
-        // Everything in the sidebar scrolls together when the window is short.
-        let mut side = div()
-            .w_full()
-            .min_h_full()
+        // The logo at the top and Settings with the user at the foot stay put; only the
+        // part between them scrolls when the window is short.
+        let head = div()
             .flex_none()
             .pt(px(24.))
-            .pb(px(16.))
             .px(px(16.))
             .flex()
             .flex_col()
-            .gap(px(4.))
             .child(
                 div()
                     .flex()
@@ -340,7 +336,15 @@ impl Library {
                             .child("Arkor"),
                     ),
             )
-            .child(div().h(px(24.)).flex_none())
+            .child(div().h(px(20.)).flex_none());
+        let mut side = div()
+            .w_full()
+            .px(px(16.))
+            .pt(px(4.))
+            .pb(px(8.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
             .child(self.nav_item(Nav::Library, "library-big", Some(all), cx))
             .child(self.nav_item(Nav::Downloads, "download", Some(downloading), cx))
             .child(self.nav_item(Nav::Stats, "clock", None, cx))
@@ -349,8 +353,7 @@ impl Library {
         // The tools, console mode and the last played games; it grows so that Settings stays
         // at the foot when there is room.
         let mut mid = div()
-            .flex_grow(1.)
-            .flex_shrink_0()
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -464,17 +467,35 @@ impl Library {
                 .text_color(pal::warning())
                 .child(format!("⚠ {w}"))
         }));
-        side = side
-            .child(div().h(px(14.)).flex_none())
+        let foot = div()
+            .flex_none()
+            .px(px(16.))
+            .pt(px(8.))
+            .pb(px(16.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .border_t_1()
+            .border_color(pal::border())
             .child(self.nav_item(Nav::Settings, "settings-2", None, cx))
-            .child(separator());
-        style::panel().w(px(244.)).h_full().flex_none().child(
-            div()
-                .id("sidebar")
-                .size_full()
-                .overflow_y_scroll()
-                .child(side.child(self.render_user_row(cx))),
-        )
+            .child(div().h(px(1.)).flex_none().my(px(6.)).bg(pal::border()))
+            .child(self.render_user_row(cx));
+        style::panel()
+            .w(px(244.))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(
+                div()
+                    .id("side-middle")
+                    .flex_1()
+                    .min_h(px(60.))
+                    .overflow_y_scroll()
+                    .child(side),
+            )
+            .child(foot)
     }
 
     /// The foot of the sidebar: who uses Arkor, and whether Steam's friends are reachable.
@@ -495,11 +516,11 @@ impl Library {
             .px(px(9.))
             .py(px(6.))
             .rounded(px(10.))
-            .when(online, |d| {
-                d.cursor_pointer()
-                    .hover(|h| h.bg(pal::raised()))
-                    .on_click(cx.listener(|this, _, _, cx| this.select(Selection::Friends, cx)))
-            })
+            .cursor_pointer()
+            .when(self.selection == Some(Selection::System), |d| d.bg(pal::accent_soft()))
+            .hover(|h| h.bg(pal::raised()))
+            // Who and what this computer is: the system information page.
+            .on_click(cx.listener(|this, _, _, cx| this.select(Selection::System, cx)))
             .child(
                 div()
                     .size(px(36.))

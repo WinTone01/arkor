@@ -117,11 +117,13 @@ impl Library {
                 .flex_col()
                 .gap_5()
                 .child(Self::header(self.tr("My games", "Oyunlarım"), ""))
+                .child(self.store_strip(cx))
                 .child(self.render_empty_library(cx));
         }
         // The stores are asked for what is owned (once), for the "Not installed" games.
         self.shops_opened(cx);
         let top = self.library_top(cx);
+        let stores = (!self.lib.picking).then(|| self.store_strip(cx));
         let bar = self.picked_bar(cx);
         let offer = self.render_copies_offer(cx);
         let undo = self.undo_bar(cx);
@@ -131,6 +133,7 @@ impl Library {
             .flex_col()
             .gap(px(24.))
             .child(top)
+            .children(stores)
             .children(undo)
             .children(pin)
             .children(offer)
@@ -250,6 +253,21 @@ impl Library {
             Some(_) => return Vec::new(),
         };
         let needle = self.search_text.trim().to_lowercase();
+        self.owned_missing(only_shop, &needle)
+    }
+
+    /// Everything owned: the games in My games and the store games not installed.
+    pub(super) fn owned_total(&self) -> usize {
+        self.library.games.iter().filter(|g| !g.hidden).count() + self.owned_missing(None, "").len()
+    }
+
+    /// Store games owned but not installed nor in the library, matching `needle`.
+    fn owned_missing(
+        &self,
+        only_shop: Option<arkor_launch::shops::Shop>,
+        needle: &str,
+    ) -> Vec<(arkor_launch::shops::Shop, usize)> {
+        use arkor_launch::shops::Shop;
         let steam_ids: std::collections::HashSet<&str> = self
             .library
             .games
@@ -268,7 +286,7 @@ impl Library {
                 let have = self.shops.is_installed(shop, &g.id)
                     || self.shop_entry(shop, &g.id).is_some()
                     || (shop == Shop::Steam && steam_ids.contains(g.id.as_str()));
-                if !have && (needle.is_empty() || arkor_core::fuzzy::matches(&needle, &g.title)) {
+                if !have && (needle.is_empty() || arkor_core::fuzzy::matches(needle, &g.title)) {
                     out.push((shop, i));
                 }
             }
