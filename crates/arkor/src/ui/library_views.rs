@@ -64,7 +64,7 @@ impl Smart {
 const DAY: u64 = 24 * 3600;
 
 impl Library {
-    fn smart_name(&self, s: Smart) -> &'static str {
+    pub(super) fn smart_name(&self, s: Smart) -> &'static str {
         match s {
             Smart::Favorites => self.tr("Favourites", "Favoriler"),
             Smart::NeverPlayed => self.tr("Never played", "Hiç oynanmamış"),
@@ -101,106 +101,7 @@ impl Library {
         }
     }
 
-    /// The shelves that hold at least one game.
-    fn smart_shelves(&self) -> Vec<Smart> {
-        Smart::ALL
-            .into_iter()
-            .filter(|s| self.library.games.iter().any(|g| self.smart_matches(*s, g)))
-            .collect()
-    }
-
-    /// The shelves row, and the switch between covers and a list.
-    pub(super) fn library_shelves(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut row = div().flex().flex_wrap().items_center().gap_1p5();
-        for (ix, s) in self.smart_shelves().into_iter().enumerate() {
-            let on = self.filter.smart == Some(s);
-            row = row.child(
-                widgets::chip(("smart", ix), self.smart_name(s), on).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.filter.smart = if this.filter.smart == Some(s) {
-                            None
-                        } else {
-                            Some(s)
-                        };
-                        this.apply_filter();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        // Genres and ways of playing, and where the user is with games.
-        let genres = self.library_genres();
-        if !genres.is_empty() || self.filter.genre.is_some() {
-            let current = self.filter.genre.clone();
-            let mut names = genres;
-            if let Some(c) = &current
-                && !names.contains(c)
-            {
-                names.insert(0, c.clone());
-            }
-            for (ix, g) in names.into_iter().take(12).enumerate() {
-                let on = current.as_ref() == Some(&g);
-                row = row.child(
-                    widgets::chip(("genre", ix), g.clone(), on).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.filter.genre = (!on).then(|| g.clone());
-                            this.apply_filter();
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-        }
-        for (ix, s) in arkor_core::library::PlayStatus::ALL.into_iter().enumerate() {
-            if !self.library.games.iter().any(|g| g.status == Some(s)) {
-                continue;
-            }
-            let on = self.filter.status == Some(s);
-            row = row.child(
-                widgets::chip(("pstatus", ix), self.status_name(s), on).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.filter.status = (!on).then_some(s);
-                        this.apply_filter();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        let list = self.global.library_list;
-        let view = |id: &'static str, icon: &'static str, on: bool| {
-            div()
-                .id(id)
-                .p_1p5()
-                .rounded(px(8.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(pal::text().opacity(0.08)))
-                .child(style::icon(
-                    icon,
-                    15.,
-                    if on {
-                        pal::accent_light()
-                    } else {
-                        pal::muted()
-                    },
-                ))
-        };
-        row.child(div().flex_1()).child(
-            style::card()
-                .p_1()
-                .flex()
-                .gap_1()
-                .child(
-                    view("view-grid", "layout-grid", !list)
-                        .on_click(cx.listener(|this, _, _, cx| this.set_library_list(false, cx))),
-                )
-                .child(
-                    view("view-list", "list", list)
-                        .on_click(cx.listener(|this, _, _, cx| this.set_library_list(true, cx))),
-                ),
-        )
-    }
-
-    fn set_library_list(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_library_list(&mut self, on: bool, cx: &mut Context<Self>) {
         self.global.library_list = on;
         let r = self.global.save();
         self.report(r);
@@ -214,7 +115,7 @@ impl Library {
         let Some(id) = self.games.get(ix).map(|g| g.id.id.clone()) else {
             return;
         };
-        if m.control || m.platform {
+        if m.control || m.platform || self.lib.picking {
             match self.picked.iter().position(|p| *p == id) {
                 Some(at) => {
                     self.picked.remove(at);

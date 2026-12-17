@@ -69,7 +69,7 @@ impl Library {
             .unwrap_or_default();
         let runs = self.bench.runs.clone().unwrap_or_default();
         let mut page = div().child(Self::header(
-            self.tr("Benchmarks", "Performans ölçümü"),
+            self.nav_title(super::shell::Nav::Bench),
             self.tr(
                 "Measure how smoothly a game runs. In the game, press Left Shift + F2 to start recording and again to stop (MangoHud must be on). Each recording appears here; pick two or more to compare them, e.g. before and after turning on a setting.",
                 "Bir oyunun ne kadar akıcı çalıştığını ölç. Oyunda kaydı başlatmak için Sol Shift + F2'ye bas, durdurmak için yine bas (MangoHud açık olmalı). Her kayıt burada görünür; ikisini ya da daha fazlasını seçip karşılaştır, ör. bir ayarı açmadan önce ve sonra.",

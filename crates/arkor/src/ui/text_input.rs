@@ -78,6 +78,8 @@ pub struct TextInput {
     is_selecting: bool,
     /// Shows a mark for each character instead of the text (a password, a key).
     masked: bool,
+    /// Drawn without its own frame (it sits in one, like the search fields).
+    pub bare: bool,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -98,6 +100,7 @@ impl TextInput {
             scroll: px(0.),
             is_selecting: false,
             masked: false,
+            bare: false,
         }
     }
 
@@ -686,16 +689,15 @@ impl Render for TextInput {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .px_3()
-            .py_1p5()
-            .rounded(px(10.))
-            .bg(super::style::pal::raised().opacity(0.55))
-            .border_1()
-            .border_color(super::style::pal::border_strong())
-            .hover(|s| s.border_color(super::style::pal::accent().opacity(0.4)))
-            .focus(|s| {
-                s.border_color(super::style::pal::accent())
-                    .bg(super::style::pal::raised().opacity(0.8))
+            .when(!self.bare, |d| {
+                d.px_3()
+                    .py(px(7.))
+                    .rounded(px(10.))
+                    .bg(super::style::pal::raised())
+                    .border_1()
+                    .border_color(super::style::pal::border())
+                    .hover(|s| s.border_color(super::style::pal::accent().opacity(0.4)))
+                    .focus(|s| s.border_color(super::style::pal::accent()))
             })
             .text_color(TEXT())
             .line_height(px(24.))

@@ -10,7 +10,7 @@ use arkor_launch::start::{self, PrefixTool};
 use arkor_stores::Detected;
 use arkor_stores::prefix::{self, Candidate};
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, Div, PathPromptOptions, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, PathPromptOptions, SharedString, Window, div, prelude::*, px};
 
 use super::Library;
 use super::widgets::{self, theme::*};
@@ -27,19 +27,11 @@ pub(super) enum AddTab {
     Launcher,
 }
 
-impl AddTab {
-    const ALL: [AddTab; 5] = [
-        AddTab::Found,
-        AddTab::Manual,
-        AddTab::Prefix,
-        AddTab::Roms,
-        AddTab::Launcher,
-    ];
-}
-
 #[derive(Default)]
 pub(super) struct AddState {
     pub(super) tab: AddTab,
+    /// A way of adding is open; otherwise the page shows the ways as cards.
+    pub(super) open: bool,
     kind_linux: bool,
     exe: Option<PathBuf>,
     prefix: Option<PathBuf>,
@@ -235,6 +227,9 @@ impl Library {
     pub(super) fn render_add(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         if self.add.detected.is_none() && !self.add.detecting {
             self.detect_games(cx);
+        }
+        if !self.add.open {
+            return self.render_add_hub(cx);
         }
         let name = self.field(
             "add-name",
@@ -571,30 +566,7 @@ impl Library {
             widgets::section(self.tr("Install a launcher", "Başlatıcı kur")).child(launchers_row);
 
         let tab = self.add.tab;
-        let mut entries = vec![
-            style::NavEntry::new(
-                "radar",
-                self.tr("Found on this computer", "Bu bilgisayarda bulunanlar"),
-            ),
-            style::NavEntry::new("file-plus", self.tr("Add by hand", "Elle ekle")),
-            style::NavEntry::new("wine", self.tr("From a Wine prefix", "Wine prefix'ten")),
-            style::NavEntry::new("joystick", self.tr("Emulator games", "Emülatör oyunları")),
-            style::NavEntry::new("download", self.tr("Install a launcher", "Başlatıcı kur")),
-        ];
-        if found_count > 0 {
-            entries[0].badge = Some(found_count.to_string());
-        }
-        let nav = style::side_nav(
-            "add-tab",
-            entries,
-            AddTab::ALL.iter().position(|t| *t == tab),
-            cx,
-            |this, i, cx| {
-                this.add.tab = AddTab::ALL[i];
-                this.add.error = None;
-                cx.notify();
-            },
-        );
+        let _ = found_count;
         let mut content = div().flex().flex_col().gap_4();
         if let Some(e) = &self.add.error {
             content = content.child(div().text_sm().text_color(pal::warning()).child(e.clone()));
@@ -606,20 +578,201 @@ impl Library {
             AddTab::Roms => self.render_add_roms(cx),
             AddTab::Launcher => launchers_card,
         });
+        let (title, note) = self.add_way_text(tab);
         div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
             .child(
-                div().flex().child(
-                    style::back_link("add-back", self.tr("Library", "Kütüphane"))
-                        .on_click(cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Library, cx))),
+                style::back_link("add-back", self.tr("Add game", "Oyun ekle")).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.add.open = false;
+                        this.add.error = None;
+                        cx.notify();
+                    }),
                 ),
             )
+            .child(Self::header(title, note))
+            .child(content)
+    }
+
+    /// The name of a way of adding and what it does.
+    fn add_way_text(&self, tab: AddTab) -> (&'static str, &'static str) {
+        match tab {
+            AddTab::Found => (
+                self.tr("Search my computer", "Bilgisayarımda ara"),
+                self.tr(
+                    "Games Arkor found on this computer. Pick the ones to add.",
+                    "Arkor'un bu bilgisayarda bulduğu oyunlar. Eklemek istediklerini seç.",
+                ),
+            ),
+            AddTab::Manual => (
+                self.tr("Add from a file", "Dosyadan ekle"),
+                self.tr(
+                    "Choose the game's program file yourself.",
+                    "Oyunun program dosyasını kendin seç.",
+                ),
+            ),
+            AddTab::Prefix => (
+                self.tr("Old installation", "Eski kurulum"),
+                self.tr(
+                    "Bring in games from a Wine prefix you already have.",
+                    "Elindeki bir Wine prefix'indeki oyunları getir.",
+                ),
+            ),
+            AddTab::Roms => (
+                self.tr("Console games", "Konsol oyunları"),
+                self.tr(
+                    "Add games an emulator plays from your ROM folders.",
+                    "ROM klasörlerindeki, emülatörle oynanan oyunları ekle.",
+                ),
+            ),
+            AddTab::Launcher => (
+                self.tr("Add a launcher", "Başlatıcı ekle"),
+                self.tr(
+                    "Install another store's launcher, such as Battle.net or EA app.",
+                    "Battle.net ya da EA app gibi başka bir mağazanın başlatıcısını kur.",
+                ),
+            ),
+        }
+    }
+
+    fn open_add_way(&mut self, tab: AddTab, cx: &mut Context<Self>) {
+        self.add.tab = tab;
+        self.add.open = true;
+        self.add.error = None;
+        cx.notify();
+    }
+
+    /// The Add game page's first view: the ways to add a game, as cards.
+    fn render_add_hub(&mut self, cx: &mut Context<Self>) -> Div {
+        use super::style::{self, pal};
+        let found = self
+            .add
+            .detected
+            .as_ref()
+            .map_or(0, |d| d.len());
+        let searching = self.add.detecting;
+        let (find_title, _) = self.add_way_text(AddTab::Found);
+        let find_note: SharedString = if searching {
+            self.tr("Looking for games…", "Oyunlar aranıyor…").into()
+        } else if found > 0 {
+            self.tr("{n} games found, ready to add.", "{n} oyun bulundu, eklemeye hazır.")
+                .replace("{n}", &found.to_string())
+                .into()
+        } else {
+            self.tr(
+                "Arkor looks for Steam, Heroic, Lutris and other games on this computer.",
+                "Arkor bu bilgisayardaki Steam, Heroic, Lutris ve diğer oyunları arar.",
+            )
+            .into()
+        };
+        let big_row = |id: &'static str,
+                       icon: &'static str,
+                       title: &'static str,
+                       note: SharedString,
+                       button: &'static str,
+                       primary: bool| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .p(px(22.))
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(46.))
+                        .flex_none()
+                        .rounded(px(12.))
+                        .bg(pal::accent_soft())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(style::icon(icon, 21., pal::accent_light())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .text_size(px(17.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(pal::text())
+                                .child(title),
+                        )
+                        .child(div().text_sm().text_color(pal::muted()).child(note)),
+                )
+                .child(style::button("go", button, primary).px(px(18.)))
+        };
+        let top = style::card()
+            .flex()
+            .flex_col()
+            .child(
+                big_row(
+                    "add-find",
+                    "radar",
+                    find_title,
+                    find_note,
+                    self.tr("Find games", "Oyunları bul"),
+                    true,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_add_way(AddTab::Found, cx))),
+            )
+            .child(div().h(px(1.)).bg(pal::border()))
+            .child(
+                big_row(
+                    "add-stores",
+                    "store",
+                    self.tr("Add from a store account", "Mağaza hesabından ekle"),
+                    self.tr(
+                        "Sign in to Steam, Epic, GOG or Amazon and your games come in by themselves.",
+                        "Steam, Epic, GOG ya da Amazon'a giriş yap; oyunların kendiliğinden gelsin.",
+                    )
+                    .into(),
+                    self.tr("Stores", "Mağazalar"),
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Shops, cx))),
+            );
+        let ways = [
+            (AddTab::Manual, "file-plus"),
+            (AddTab::Prefix, "wine"),
+            (AddTab::Roms, "joystick"),
+            (AddTab::Launcher, "download"),
+        ];
+        let mut cards = Vec::new();
+        for (ix, (tab, icon)) in ways.into_iter().enumerate() {
+            let (title, note) = self.add_way_text(tab);
+            cards.push(
+                self.hub_card_with(("add-way", ix), icon, title, note, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_add_way(tab, cx)))
+                    .into_any_element(),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
             .child(Self::header(
                 self.tr("Add game", "Oyun ekle"),
                 self.tr(
-                    "Arkor only lists the games you add. Pick one it found, or add one yourself.",
-                    "Arkor sadece senin eklediğin oyunları listeler. Bulduklarından birini seç ya da kendin ekle.",
+                    "Arkor only lists the games you add. Choose how to add one.",
+                    "Arkor sadece senin eklediğin oyunları listeler. Nasıl ekleyeceğini seç.",
                 ),
             ))
-            .child(style::with_side_nav(nav, content))
+            .child(top)
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal::text())
+                    .child(self.tr("Other ways", "Diğer yollar")),
+            )
+            .child(self.hub_grid_max(cards, 2))
     }
 }

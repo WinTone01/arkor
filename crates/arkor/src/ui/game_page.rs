@@ -31,6 +31,10 @@ pub(super) struct GameUi {
     pub(super) confirm_apply_all: bool,
     /// Feature panels opened or closed by hand (others follow whether they are on).
     pub(super) expanded: std::collections::HashMap<&'static str, bool>,
+    /// The game's settings overview is shown instead of its page.
+    pub(super) hub: bool,
+    /// One area of its settings is shown (Overview counts: it is the quick settings).
+    pub(super) settings: bool,
 }
 
 /// Other runtimes a Linux game can use instead of the default Steam Runtime 4.
@@ -1396,7 +1400,7 @@ impl Library {
         list
     }
 
-    fn log_dir(&self) -> Option<PathBuf> {
+    pub(super) fn log_dir(&self) -> Option<PathBuf> {
         self.selected_id()
             .and_then(|id| paths::launch_log(&id).ok())
             .and_then(|p| p.parent().map(|d| d.to_path_buf()))

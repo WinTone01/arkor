@@ -31,16 +31,19 @@ mod features;
 mod fields;
 mod friends;
 mod game_info;
+mod game_overview;
 mod game_page;
 mod gamepad;
 mod global_page;
 mod grid;
+mod hubs;
 mod hud_editor;
 mod i18n;
 mod icons;
 mod intro;
 mod kwin;
 mod library_groups;
+mod library_page;
 mod library_views;
 mod loader;
 mod mods_page;
@@ -108,6 +111,12 @@ enum Selection {
     Stats,
     Shops,
     Game(usize),
+    /// "Other tools": every tool that is not about one game.
+    Tools,
+    /// The Settings overview (its parts open `Global`).
+    SettingsHome,
+    /// Steam friends who are online.
+    Friends,
 }
 
 gpui::actions!(arkor, [ToggleHidden]);
@@ -233,6 +242,11 @@ pub struct Library {
     )>,
     /// Text in the game page's settings search.
     feature_query: String,
+    /// The library page's own state (its filter pages, picking, the sort menu).
+    lib: library_page::LibUi,
+    /// Settings → Appearance: the background choices are open; the part opened below.
+    look_backdrops: bool,
+    look_part: Option<usize>,
     /// Appearance last pushed to gpui-kit's theme (re-synced when it changes).
     synced_look: Option<(arkor_core::profile::Appearance, bool)>,
     /// Cover image per game id (looked up once per library load).
@@ -288,6 +302,9 @@ impl Library {
             covers: HashMap::new(),
             synced_look: None,
             feature_query: String::new(),
+            lib: Default::default(),
+            look_backdrops: false,
+            look_part: None,
             settings_tab: Default::default(),
             downloads: Default::default(),
             steam: Default::default(),
@@ -538,6 +555,26 @@ impl Library {
         }
         let selection = match target {
             None => return,
+            Some("settings") if tab.is_none() => Selection::SettingsHome,
+            Some("tools") => Selection::Tools,
+            Some("friends") => Selection::Friends,
+            Some("favorites" | "favourites") => {
+                self.filter.smart = Some(library_views::Smart::Favorites);
+                self.apply_filter();
+                Selection::Grid
+            }
+            Some("filter") => {
+                self.lib.panel = Some(library_page::LibPanel::Filter);
+                Selection::Grid
+            }
+            Some("pick") => {
+                self.lib.picking = true;
+                Selection::Grid
+            }
+            Some("group") => {
+                self.lib.panel = Some(library_page::LibPanel::Group);
+                Selection::Grid
+            }
             Some("global") | Some("settings") => {
                 use global_page::SettingsTab;
                 self.settings_tab = match tab {
@@ -562,6 +599,7 @@ impl Library {
                     (_, Some("roms")) => add_game::AddTab::Roms,
                     _ => add_game::AddTab::Found,
                 };
+                self.add.open = target == Some("import") || tab.is_some();
                 Selection::Add
             }
             Some("protons") => Selection::Protons,
@@ -725,7 +763,7 @@ impl Library {
         self.search_text = text;
     }
 
-    fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         if !self.filter.show_hidden && self.hidden_locked() {
             self.pin_asking = true;
             cx.notify();
@@ -787,7 +825,23 @@ impl Library {
                 let _ = ix;
                 self.render_game(window, cx)
             }
+            Some(Selection::Tools) => self.render_tools_hub(cx),
+            Some(Selection::SettingsHome) => self.render_settings_hub(cx),
+            Some(Selection::Friends) => self.render_friends_page(cx),
         };
+        // Pages lay out their parts one under the other, as the page around them does.
+        let content = content.flex().flex_col().gap(px(24.));
+        // The bar above already leads back to the library; only other ways back are shown here.
+        let content = match self.back_target().filter(|(_, nav)| *nav != shell::Nav::Library) {
+            Some((label, nav)) => div().child(
+                div().flex().child(
+                    style::back_link("page-back", label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.go(nav, cx))),
+                ),
+            ),
+            None => div(),
+        }
+        .child(content);
         // The library grid uses the full width; other pages keep readable line lengths.
         let wide = matches!(self.selection, None | Some(Selection::Grid));
         div()
@@ -800,10 +854,12 @@ impl Library {
                 content
                     // Never shrink to the viewport: the scroll container needs the real height.
                     .flex_none()
-                    .p_6()
+                    .px(px(40.))
+                    .pt(px(30.))
+                    .pb(px(40.))
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap(px(24.))
                     .w_full()
                     // Wide windows: a centred column that grows with the window, up to a
                     // comfortable reading width.
@@ -826,11 +882,12 @@ impl Library {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(10.))
             .child(
                 div()
-                    .text_2xl()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(32.))
+                    .line_height(px(44.))
+                    .font_weight(gpui::FontWeight::BOLD)
                     .text_color(TEXT())
                     .child(title.into()),
             )

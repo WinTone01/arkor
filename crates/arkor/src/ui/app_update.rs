@@ -186,8 +186,7 @@ impl Library {
                     r.version
                 )))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.settings_tab = super::global_page::SettingsTab::General;
-                    this.go(super::shell::Nav::Settings, cx);
+                    this.open_settings(super::global_page::SettingsTab::General, cx);
                 })),
         )
     }

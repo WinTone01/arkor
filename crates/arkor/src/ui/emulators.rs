@@ -690,7 +690,7 @@ impl Library {
     pub(super) fn render_emulators_page(&mut self, cx: &mut Context<Self>) -> Div {
         div()
             .child(Self::header(
-                self.tr("Emulators", "Emülatörler"),
+                self.nav_title(super::shell::Nav::Emulators),
                 self.tr(
                     "Install the emulators your games need, or let Arkor do it when a game first starts.",
                     "Oyunlarının ihtiyaç duyduğu emülatörleri kur, ya da bir oyun ilk açılırken Arkor kursun.",

@@ -13,7 +13,6 @@ use super::style::pal;
 #[derive(Default)]
 pub(super) struct FriendsUi {
     list: Vec<Friend>,
-    open: bool,
 }
 
 impl Library {
@@ -50,97 +49,130 @@ impl Library {
         })
         .detach();
     }
+}
 
-    /// The friends online, in the sidebar (closed to a line until opened).
-    pub(super) fn render_friends(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let online: Vec<Friend> = self
+impl Library {
+    /// Nobody from Steam's friends list is known (Steam control off, or Steam closed).
+    pub(super) fn friends_list_empty(&self) -> bool {
+        self.friends.list.is_empty()
+    }
+
+}
+
+impl Library {
+    /// The Friends page: everyone on Steam's friends list who is online, and what they play.
+    pub(super) fn render_friends_page(&mut self, cx: &mut Context<Self>) -> Div {
+        use super::style;
+        let mut online: Vec<Friend> = self
             .friends
             .list
             .iter()
             .filter(|f| f.online())
             .cloned()
             .collect();
-        if online.is_empty() {
-            return None;
-        }
-        let playing = online.iter().filter(|f| f.app != 0).count();
-        let open = self.friends.open;
-        let mut out = div().flex().flex_col().gap_0p5().child(
+        online.sort_by_key(|f| (f.app == 0, f.name.to_lowercase()));
+        let mut card = style::card().p(px(22.)).flex().flex_col().child(
             div()
-                .id("friends-head")
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_2()
-                .pt_3()
-                .pb_1()
-                .cursor_pointer()
-                .text_xs()
-                .text_color(pal::faint())
-                .child(format!(
-                    "{} · {} {}",
-                    self.tr("FRIENDS", "ARKADAŞLAR"),
-                    online.len(),
-                    self.tr("online", "çevrimiçi")
-                ))
-                .child(if open { "−" } else { "+" })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.friends.open = !this.friends.open;
-                    cx.notify();
-                })),
+                .pb(px(8.))
+                .text_size(px(17.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(format!("{} · {}", self.tr("Online", "Çevrimiçi"), online.len())),
         );
-        if !open {
-            if playing > 0 {
-                out = out.child(
-                    div()
-                        .px_2()
-                        .text_xs()
-                        .text_color(pal::muted())
-                        .child(format!("{playing} {}", self.tr("playing", "oyunda"))),
-                );
-            }
-            return Some(out);
+        if online.is_empty() {
+            card = card.child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                "Nobody is online, or Steam is not reachable.",
+                "Çevrimiçi kimse yok ya da Steam'e ulaşılamıyor.",
+            )));
         }
-        for f in online.iter().take(12) {
-            let dot = if f.app != 0 {
-                pal::success()
-            } else if f.state == 1 || f.state >= 5 {
-                pal::accent_light()
+        for (ix, f) in online.iter().enumerate() {
+            let initial = f
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().to_string())
+                .unwrap_or_default();
+            let (text, color) = if f.app != 0 {
+                (
+                    format!(
+                        "{} {}",
+                        if f.game.is_empty() { "?".to_string() } else { f.game.clone() },
+                        self.tr("— playing", "oynuyor")
+                    ),
+                    pal::success(),
+                )
             } else {
-                pal::muted()
+                (self.tr("Online", "Çevrimiçi").to_string(), pal::success())
             };
-            out = out.child(
+            card = card.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_0p5()
-                    .child(div().size(px(7.)).flex_none().rounded_full().bg(dot))
+                    .gap(px(12.))
+                    .py(px(10.))
+                    .when(ix > 0, |d| d.border_t_1().border_color(pal::border()))
                     .child(
                         div()
+                            .size(px(34.))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(pal::accent_soft())
                             .flex()
-                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(pal::accent_light())
+                            .child(initial),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(pal::text_soft())
-                                    .child(f.name.clone()),
-                            )
-                            .when(!f.game.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(pal::muted())
-                                        .child(f.game.clone()),
-                                )
-                            }),
-                    ),
+                            .truncate()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(f.name.clone()),
+                    )
+                    .child(style::tag(text, color)),
             );
         }
-        Some(out)
+        let note = style::card()
+            .bg(pal::raised())
+            .border_color(pal::raised())
+            .p(px(16.))
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .child(style::icon("circle-question-mark", 18., pal::accent_light()))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(self.tr("Accounts", "Hesaplar")),
+                    )
+                    .child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                        "Friends show up while Steam runs and Steam control is on (Settings → Connections).",
+                        "Arkadaşların, Steam açıkken ve Steam denetimi açıkken görünür (Ayarlar → Bağlantılar).",
+                    ))),
+            );
+        div()
+            .child(Self::header(self.tr("Friends", "Arkadaşlar"), ""))
+            .child(card)
+            .child(note)
+            .child(
+                div().flex().child(
+                    style::button("friends-accounts", gpui::SharedString::default(), false)
+                        .child(style::icon("link", 16., pal::text()))
+                        .child(self.tr("Manage accounts", "Hesapları yönet"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(super::global_page::SettingsTab::Integrations, cx)
+                        })),
+                ),
+            )
     }
 }

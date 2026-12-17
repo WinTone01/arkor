@@ -307,10 +307,14 @@ impl Library {
     }
 
     /// The "About" card of the selected game.
-    pub(super) fn render_about(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let entry = self.entry().cloned()?;
+    /// The game page's two cards about the game: where the user is with it (stars, status,
+    /// achievements) and what is known about it (description, pictures, facts).
+    pub(super) fn render_about(&mut self, cx: &mut Context<Self>) -> (Option<Div>, Option<Div>) {
+        let Some(entry) = self.entry().cloned() else {
+            return (None, None);
+        };
         self.info_load(cx);
-        let mut card = widgets::section(self.tr("About", "Hakkında"));
+        let mut card = widgets::section(self.tr("My progress", "İlerlemem"));
 
         // The user's own: stars and status.
         let rating = entry.rating.unwrap_or(0);
@@ -362,14 +366,19 @@ impl Library {
             card = card.child(widgets::divider()).child(gog);
         }
 
+        let progress = card;
         let known = self.info.known.get(&entry.id).cloned();
         let Some(Ok(Some(i))) = known else {
-            if let Some(Err(e)) = known {
-                card = card.child(widgets::label(e));
-            }
-            return Some(card);
+            let about = match known {
+                Some(Err(e)) => Some(
+                    widgets::section(self.tr("About the game", "Oyun hakkında"))
+                        .child(widgets::label(e)),
+                ),
+                _ => None,
+            };
+            return (Some(progress), about);
         };
-        card = card.child(widgets::divider());
+        let mut card = widgets::section(self.tr("About the game", "Oyun hakkında"));
         if !i.description.is_empty() {
             card = card.child(
                 div()
@@ -527,7 +536,7 @@ impl Library {
                 ),
             );
         }
-        Some(card)
+        (Some(progress), Some(card))
     }
 
     /// Settings → Integrations: game information and the user's IGDB application.

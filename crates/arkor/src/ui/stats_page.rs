@@ -113,7 +113,7 @@ impl Library {
         let year = self.stats_ui.year;
         let tr = self.global.language == arkor_core::Language::Tr;
         let header = Self::header(
-            self.tr("Statistics", "İstatistikler"),
+            self.nav_title(super::shell::Nav::Stats),
             match year {
                 Some(y) => format!("{} {y}", self.tr("Year in review", "Yılın özeti")),
                 None => self.tr("All time", "Tüm zamanlar").to_string(),

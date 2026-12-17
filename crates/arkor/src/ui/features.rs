@@ -62,14 +62,29 @@ impl GameTab {
     pub(super) fn name(self, lib: &Library) -> &'static str {
         match self {
             GameTab::Overview => lib.tr("Overview", "Genel bakış"),
-            GameTab::Game => lib.tr("Game", "Oyun"),
-            GameTab::Smooth => lib.tr("Smoother & faster", "Daha akıcı ve hızlı"),
+            GameTab::Game => lib.tr("Game and files", "Oyun ve dosyalar"),
+            GameTab::Smooth => lib.tr("Smoothness", "Akıcılık"),
             GameTab::Picture => lib.tr("Picture", "Görüntü"),
             GameTab::Hud => lib.tr("Performance overlay", "Performans göstergesi"),
             GameTab::Runtime => lib.tr("Compatibility", "Uyumluluk"),
             GameTab::Launch => lib.tr("Launch", "Başlatma"),
             GameTab::Mods => lib.tr("Mods", "Modlar"),
-            GameTab::Help => lib.tr("Troubleshooting", "Sorun giderme"),
+            GameTab::Help => lib.tr("Help", "Yardım"),
+        }
+    }
+
+    /// What is in the area, in a few words (on its card).
+    pub(super) fn short(self, lib: &Library) -> &'static str {
+        match self {
+            GameTab::Overview => lib.tr("Quick settings, how it starts", "Hızlı ayarlar ve nasıl başladığı"),
+            GameTab::Game => lib.tr("Saves, cover and shortcuts", "Kayıtlar, kapak ve kısayollar"),
+            GameTab::Smooth => lib.tr("Stutter and input delay", "Takılmalar ve tuş gecikmesi"),
+            GameTab::Picture => lib.tr("Resolution, light and colours", "Çözünürlük, ışık ve renkler"),
+            GameTab::Hud => lib.tr("Frame rate, temperature and usage", "Kare hızı, sıcaklık ve kullanım"),
+            GameTab::Runtime => lib.tr("The tools that run the game", "Oyunu çalıştıran araçlar"),
+            GameTab::Launch => lib.tr("What happens at start and end", "Açılış ve kapanış işlemleri"),
+            GameTab::Mods => lib.tr("Install and order add-ons", "Eklentileri kur ve sırala"),
+            GameTab::Help => lib.tr("Look into a game that won't start", "Açılmayan oyunu incele"),
         }
     }
 
@@ -1148,11 +1163,11 @@ fn feature(id: &str) -> &'static Feature {
 }
 
 impl Library {
-    fn feature_name(&self, f: &Feature) -> &'static str {
+    pub(super) fn feature_name(&self, f: &Feature) -> &'static str {
         self.tr(f.name.0, f.name.1)
     }
 
-    fn applicable(&self, entry: &LibraryGame) -> Vec<&'static Feature> {
+    pub(super) fn applicable(&self, entry: &LibraryGame) -> Vec<&'static Feature> {
         FEATURES
             .iter()
             .filter(|f| (f.applies)(self, entry))
@@ -1272,7 +1287,7 @@ impl Library {
     }
 
     /// Goes to `tab` with `feature_id`'s panel open.
-    fn open_feature(&mut self, tab: GameTab, feature_id: &'static str) {
+    pub(super) fn open_feature(&mut self, tab: GameTab, feature_id: &'static str) {
         self.game_tab = tab;
         self.game_ui.group = FEATURES
             .iter()
@@ -1533,211 +1548,31 @@ impl Library {
     }
 
     /// Cover, name, source, play time, Play / Stop and the features that are on.
-    fn render_hero(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Div {
-        let game_id = entry.game_id();
-        let running = self.running.contains_key(&game_id.to_string());
-        let (secs, last) = self.playtime(&game_id);
-        let mut facts = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .text_color(pal::muted());
-        facts = facts.child(style::tag(self.kind_label(entry), pal::accent_light()));
-        if let Some(cat) = &entry.category {
-            facts = facts.child(style::tag(cat.clone(), pal::muted()));
-        }
-        facts = facts.child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(style::icon("clock", 13., pal::faint()))
-                .child(if secs > 0 {
-                    arkor_core::stats::format_duration(secs)
-                } else {
-                    self.tr("Not played yet", "Henüz oynanmadı").to_string()
-                }),
-        );
-        if let Some(last) = last {
-            facts = facts.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(style::icon("calendar", 13., pal::faint()))
-                    .child(super::game_page::ago(
-                        arkor_core::stats::now().saturating_sub(last),
-                        self.global.language,
-                    )),
-            );
-        }
-
-        // Features that are on, each a link to its tab.
-        let mut on_tags = div().flex().flex_wrap().gap_1p5();
-        let mut any_on = false;
-        for f in self.applicable(entry) {
-            if f.active.is_some_and(|active| active(self)) {
-                any_on = true;
-                let (tab, fid) = (f.tab, f.id);
-                on_tags = on_tags.child(
-                    div()
-                        .id(("on-tag", f.id.len() * 31 + f.id.as_bytes()[0] as usize))
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .px_2p5()
-                        .py_1()
-                        .rounded_full()
-                        .text_xs()
-                        .cursor_pointer()
-                        .bg(pal::accent().opacity(0.12))
-                        .border_1()
-                        .border_color(pal::accent().opacity(0.3))
-                        .text_color(pal::accent_light())
-                        .hover(|s| s.bg(pal::accent().opacity(0.2)))
-                        .child(style::icon(f.icon, 12., pal::accent_light()))
-                        .child(self.feature_name(f))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_feature(tab, fid);
-                            cx.notify();
-                        })),
-                );
-            }
-        }
-        let play = if running {
-            widgets::primary_button("stop", self.tr("Stop", "Durdur")).child(style::icon(
-                "square",
-                14.,
-                pal::on_accent(),
-            ))
-        } else {
-            widgets::primary_button("play", self.t().play).child(style::icon(
-                "play",
-                14.,
-                pal::on_accent(),
-            ))
-        }
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
-        let folder = self.selected_game().and_then(|g| g.install_dir.clone());
-        style::card()
-            .p_5()
-            .flex()
-            .gap_5()
-            .child(self.cover_tile(&entry.id, &entry.name, 112., 168.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(entry.name.clone()),
-                    )
-                    .child(facts)
-                    .child(div().flex_1())
-                    .when(any_on, |d| d.child(on_tags)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap_2()
-                    .child(play)
-                    .children(folder.map(|dir| {
-                        style::button("open-folder", self.tr("Open folder", "Klasörü aç"), false)
-                            .child(style::icon("folder-open", 13., pal::muted()))
-                            .on_click(move |_, _, _| {
-                                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-                            })
-                    })),
-            )
-    }
-
-    fn render_feature_search(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Entity<super::text_input::TextInput> {
-        let placeholder = self.tr("Search settings…", "Ayarlarda ara…");
-        self.field(
-            "feature-search",
-            |this| this.feature_query.clone(),
-            placeholder,
-            cx,
-            |this, text| {
-                this.feature_query = text.to_string();
-            },
-        )
-    }
-
     pub(super) fn render_game(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let Some(entry) = self.entry().cloned() else {
             return div().child(widgets::label(self.t().not_found));
         };
-        let applicable = self.applicable(&entry);
-        let hero = self.render_hero(&entry, cx);
-        let search = self.render_feature_search(cx);
-
-        // Tabs that have something for this game, as the page's side menu.
-        let tabs: Vec<GameTab> = GameTab::ALL
-            .into_iter()
-            .filter(|t| *t == GameTab::Overview || applicable.iter().any(|f| f.tab == *t))
-            .collect();
         let searching = !self.feature_query.trim().is_empty();
-        let entries = tabs
-            .iter()
-            .map(|&tab| {
-                let on = applicable
-                    .iter()
-                    .filter(|f| f.tab == tab && f.active.is_some_and(|a| a(self)))
-                    .count();
-                style::NavEntry {
-                    icon: tab.icon(),
-                    label: tab.name(self),
-                    badge: (on > 0 && tab != GameTab::Overview).then(|| on.to_string()),
-                }
-            })
-            .collect();
-        let selected = (!searching)
-            .then(|| tabs.iter().position(|t| *t == self.game_tab))
-            .flatten();
-        let nav_tabs = tabs.clone();
-        let nav = div()
-            .w(px(208.))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(search)
-            .child(style::side_nav(
-                "game-tab",
-                entries,
-                selected,
-                cx,
-                move |this, i, cx| {
-                    this.game_tab = nav_tabs[i];
-                    this.game_ui.group = None;
-                    this.feature_query.clear();
-                    this.fields.inputs.remove("feature-search");
-                    cx.notify();
-                },
-            ));
+        if !searching && !self.game_ui.settings && self.game_tab == GameTab::Overview {
+            return if self.game_ui.hub {
+                self.render_game_hub(&entry, cx)
+            } else {
+                self.render_game_overview(&entry, cx)
+            };
+        }
+        let applicable = self.applicable(&entry);
+        let has_mods = applicable.iter().any(|f| f.tab == GameTab::Mods);
         let page = div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(24.))
             .child(div().flex().child(
-                style::back_link("game-back", self.tr("Library", "Kütüphane")).on_click(
-                    cx.listener(|this, _, _, cx| this.go(super::shell::Nav::Library, cx)),
-                ),
+                style::back_link(
+                    "game-back",
+                    format!("{} {}", entry.name, self.tr("settings", "ayarları")),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx))),
             ))
-            .child(hero)
             .children(self.render_now_playing(cx))
             .children(self.render_saves_question(cx));
         let mut content = div().flex().flex_col().gap_4();
@@ -1768,7 +1603,9 @@ impl Library {
                     content = content.child(card);
                 }
             }
-            return page.child(style::with_side_nav(nav, content));
+            return page
+                .child(Self::header(self.tr("Search results", "Arama sonuçları"), ""))
+                .child(content);
         }
 
         let tab = self.game_tab;
@@ -1803,31 +1640,15 @@ impl Library {
                 )),
             ));
         }
-        content = content.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(style::icon(icon, 18., pal::accent_light()))
-                        .child(
-                            div()
-                                .text_lg()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        ),
-                )
-                .child(div().text_sm().text_color(pal::muted()).child(desc)),
-        );
+        let _ = icon;
+        let page = page.child(Self::header(title, desc));
+        if tab == GameTab::Help && current.is_none() {
+            content = content.child(self.help_steps(has_mods, cx));
+        }
         if tab == GameTab::Overview {
             content = content
                 .child(self.render_quick(cx))
-                .child(self.render_summary(&entry, cx))
-                .children(self.render_about(cx));
+                .child(self.render_summary(&entry, cx));
         }
         match current {
             Some(g) => in_tab.retain(|f| f.group == g.key),
@@ -1913,6 +1734,139 @@ impl Library {
                 content = content.child(panel);
             }
         }
-        page.child(style::with_side_nav(nav, content))
+        page.child(content)
+    }
+
+    /// What to try, in order, when the game will not start; each step opens its place.
+    fn help_steps(&mut self, has_mods: bool, cx: &mut Context<Self>) -> Div {
+        #[derive(Clone, Copy)]
+        enum Act {
+            Play,
+            Tab(GameTab),
+            LogFolder,
+        }
+        let mut steps: Vec<(&'static str, &'static str, &'static str, Act)> = vec![(
+            self.tr("Try again", "Yeniden dene"),
+            self.tr(
+                "Close other games, then start it once more.",
+                "Diğer oyunları kapat, sonra bir kez daha başlat.",
+            ),
+            self.tr("Start", "Başlat"),
+            Act::Play,
+        )];
+        if has_mods {
+            steps.push((
+                self.tr("Turn mods off for now", "Modları geçici olarak kapat"),
+                self.tr(
+                    "Disable add-ons without deleting files.",
+                    "Dosyaları silmeden eklentileri devre dışı bırak.",
+                ),
+                self.tr("Go to mods", "Modlara git"),
+                Act::Tab(GameTab::Mods),
+            ));
+        }
+        steps.push((
+            self.tr("Review the launch settings", "Başlatma ayarlarını gözden geçir"),
+            self.tr(
+                "Check the commands and options you added.",
+                "Eklediğin komutları ve seçenekleri kontrol et.",
+            ),
+            self.tr("Review", "İncele"),
+            Act::Tab(GameTab::Launch),
+        ));
+        steps.push((
+            self.tr("Look at the error details", "Hata bilgilerine bak"),
+            self.tr(
+                "The last launch's log is below; its folder opens here.",
+                "Son başlatmanın kaydı aşağıda; klasörü buradan açılır.",
+            ),
+            self.tr("Open the log", "Günlüğü aç"),
+            Act::LogFolder,
+        ));
+        let mut card = style::card().px(px(22.)).py(px(8.)).flex().flex_col();
+        for (ix, (title, note, button, act)) in steps.into_iter().enumerate() {
+            if ix > 0 {
+                card = card.child(div().h(px(1.)).bg(pal::border()));
+            }
+            card = card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .py(px(14.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(10.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal::text())
+                                    .child(format!("{}", ix + 1))
+                                    .child(title),
+                            )
+                            .child(div().text_sm().text_color(pal::muted()).child(note)),
+                    )
+                    .child(
+                        style::button(("help-step", ix), SharedString::default(), false)
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .child(style::icon("chevron-right", 15., pal::text()))
+                            .child(button)
+                            .on_click(cx.listener(move |this, _, _, cx| match act {
+                                Act::Play => this.toggle_play(cx),
+                                Act::Tab(tab) => this.open_game_tab(tab, cx),
+                                Act::LogFolder => {
+                                    if let Some(dir) = this.log_dir() {
+                                        let _ = std::fs::create_dir_all(&dir);
+                                        let _ = std::process::Command::new("xdg-open")
+                                            .arg(dir)
+                                            .spawn();
+                                    }
+                                }
+                            })),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                "If the game won't open, try these steps in order.",
+                "Oyun açılmadığında aşağıdaki adımları sırayla dene.",
+            )))
+            .child(card)
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .p(px(16.))
+                    .rounded(px(12.))
+                    .bg(pal::raised())
+                    .child(style::icon("circle-question-mark", 18., pal::accent_light()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal::text())
+                                    .child(self.tr("Undoing changes", "Değişiklikleri geri alma")),
+                            )
+                            .child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                                "If you know which setting caused it, turn only that one off and try again.",
+                                "Soruna yol açan ayarı biliyorsan sadece o ayarı kapatarak tekrar dene.",
+                            ))),
+                    ),
+            )
     }
 }

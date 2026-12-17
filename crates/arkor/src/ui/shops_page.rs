@@ -100,23 +100,74 @@ impl Library {
         let tab = self.shops.tab;
         let shown = self.shops.shown(tab);
         let any_login = Shop::ALL.into_iter().any(|s| self.shops.logged_in(s));
+        let accounts_open = self.shops.accounts_open;
+        let mut title = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(32.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(pal::text())
+                    .child(self.tr("Stores", "Mağazalar")),
+            );
+        if any_login {
+            title = title.child(style::tag(format!("{} {}", shown.len(), self.tr("games", "oyun")), pal::muted()));
+        }
+        let head = div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(title)
+                    .child(div().text_sm().text_color(pal::muted()).child(self.tr(
+                        "The games of your store accounts are here.",
+                        "Hesaplarına bağlı oyunları burada bulabilirsin.",
+                    ))),
+            )
+            .child(
+                style::button("shop-accounts", gpui::SharedString::default(), accounts_open)
+                    .gap(px(8.))
+                    .px(px(14.))
+                    .child(style::icon(
+                        "link",
+                        16.,
+                        if accounts_open { pal::on_accent() } else { pal::text() },
+                    ))
+                    .child(self.tr("Manage accounts", "Hesapları yönet"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shops.accounts_open = !this.shops.accounts_open;
+                        cx.notify();
+                    })),
+            );
         let mut page = div()
             .size_full()
-            .p_6()
+            .px(px(40.))
+            .pt(px(30.))
+            .pb(px(24.))
             .flex()
             .flex_col()
-            .gap_4()
-            .child(Self::header(
-                self.tr("Stores", "Mağazalar"),
-                if any_login {
-                    format!("{} {}", shown.len(), self.tr("games", "oyun"))
-                } else {
-                    String::new()
-                },
-            ))
+            .gap(px(20.))
+            .child(
+                div().flex().child(
+                    style::back_link("shop-back", self.nav_title(super::shell::Nav::Tools))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.go(super::shell::Nav::Tools, cx)
+                        })),
+                ),
+            )
+            .child(head)
             .child(self.shops_toolbar(cx));
         match tab {
             Some(shop) => page = page.child(self.account_bar(shop, cx)),
+            // Signed in, the account cards wait behind "Manage accounts".
+            None if any_login && !accounts_open => {}
             None => {
                 let mut row = div().flex().gap_3();
                 for shop in Shop::ALL {

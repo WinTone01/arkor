@@ -385,15 +385,12 @@ impl Library {
             SettingsTab::Backups => self.render_backup(cx),
             SettingsTab::Shortcuts => self.render_shortcut_list(),
         };
+        // The Settings overview leads here; each part is its own page.
+        let _ = nav;
+        let (title, note) = self.settings_tab_text(tab);
         div()
-            .child(Self::header(
-                self.tr("Settings", "Ayarlar"),
-                self.tr(
-                    "How Arkor behaves and looks, and what every game gets unless it has its own setting.",
-                    "Arkor'un nasıl davrandığı ve göründüğü, ve kendi ayarı olmayan her oyunun ne aldığı.",
-                ),
-            ))
-            .child(style::with_side_nav(nav, content))
+            .child(Self::header(title, note))
+            .child(content)
     }
 
     /// Applies the theme and accent from the settings (System follows the window's appearance).
@@ -404,6 +401,7 @@ impl Library {
             window.appearance(),
             gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
         );
+        widgets::set_turkish(self.global.language == arkor_core::Language::Tr);
         let look = self.global.appearance.clone();
         let key = (look.clone(), system_light);
         if self.synced_look.as_ref() != Some(&key) {
@@ -605,104 +603,46 @@ impl Library {
         };
 
         // Theme
-        let mut themes = div().flex().flex_wrap().gap_3();
-        for (ix, (theme, label, fill, ink)) in [
-            (
-                Theme::Dark,
-                self.tr("Dark", "Koyu"),
-                0x0d0d11u32,
-                0xf4f4f5u32,
-            ),
-            (Theme::Light, self.tr("Light", "Açık"), 0xf7f8fa, 0x16171b),
-            (
-                Theme::System,
-                self.tr("Follow the system", "Sisteme uy"),
-                0x6b6b75,
-                0xffffff,
-            ),
+        let mut themes = div().flex().flex_wrap().gap(px(8.));
+        for (ix, (theme, label)) in [
+            (Theme::Light, self.tr("Light", "Açık")),
+            (Theme::Dark, self.tr("Dark", "Koyu")),
+            (Theme::System, self.tr("Follow the system", "Sisteme uy")),
         ]
         .into_iter()
         .enumerate()
         {
-            let preview = div()
-                .absolute()
-                .inset_0()
-                .bg(style::hex(fill))
-                .p_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .w(px(50.))
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(style::hex(ink).opacity(0.8)),
-                )
-                .child(
-                    div()
-                        .w(px(70.))
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(style::hex(ink).opacity(0.35)),
-                )
-                .child(
-                    div()
-                        .mt_1()
-                        .w(px(28.))
-                        .h(px(10.))
-                        .rounded(px(4.))
-                        .bg(pal::accent()),
-                )
-                .into_any_element();
             themes = themes.child(
-                Self::look_tile(("theme", ix), label, a.theme == theme, preview).on_click(
+                widgets::chip(("theme", ix), label, a.theme == theme).on_click(
                     cx.listener(move |this, _, _, cx| this.edit_look(cx, |l| l.theme = theme)),
                 ),
             );
         }
 
-        // Accent
+        // Accent: a round swatch per colour (its name on hover), then a colour of one's own.
         let current = a.accent.unwrap_or(pal::DEFAULT_ACCENT);
-        let mut accents = div().flex().flex_wrap().gap_2();
+        let mut accents = div().flex().flex_wrap().items_center().gap(px(10.));
         for (ix, (color, en, tr)) in pal::ACCENTS.into_iter().enumerate() {
             let active = current == color;
+            let name: gpui::SharedString = self.tr(en, tr).into();
             accents = accents.child(
                 div()
                     .id(("accent", ix))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .pl_1p5()
-                    .pr_3()
-                    .py_1p5()
+                    .size(px(32.))
                     .rounded_full()
                     .cursor_pointer()
-                    .border_1()
-                    .border_color(if active {
-                        style::hex(color)
-                    } else {
-                        pal::glass_spec().border
+                    .bg(style::hex(color))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(active, |d| {
+                        d.border_2()
+                            .border_color(pal::bg().opacity(1.))
+                            .shadow_sm()
+                            .child(style::icon("check", 15., gpui::white()))
                     })
-                    .bg(if active {
-                        style::hex(color).opacity(0.12)
-                    } else {
-                        pal::raised().opacity(0.4)
-                    })
-                    .hover(|s| s.border_color(style::hex(color).opacity(0.7)))
-                    .child(
-                        div()
-                            .size(px(18.))
-                            .rounded_full()
-                            .bg(style::hex(color))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(active, |d| {
-                                d.child(style::icon("check", 12., gpui::white()))
-                            }),
-                    )
-                    .child(div().text_sm().child(self.tr(en, tr)))
+                    .hover(|s| s.opacity(0.85))
+                    .tooltip(move |_, cx| widgets::tip(name.clone(), cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.edit_look(cx, |l| {
                             l.accent = (color != pal::DEFAULT_ACCENT).then_some(color)
@@ -718,18 +658,13 @@ impl Library {
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .pl_1()
-                .pr_3()
-                .py_0p5()
-                .rounded_full()
-                .border_1()
-                .border_color(if custom {
-                    pal::accent()
-                } else {
-                    pal::glass_spec().border
-                })
-                .bg(pal::raised().opacity(0.4))
+                .gap(px(8.))
+                .h(px(36.))
+                .pl(px(4.))
+                .pr(px(12.))
+                .rounded(px(9.))
+                .bg(pal::raised())
+                .when(custom, |d| d.border_1().border_color(pal::accent()))
                 .child(
                     gpui::component::color_picker::ColorPicker::new(&picker).featured_colors(
                         pal::ACCENTS
@@ -740,54 +675,27 @@ impl Library {
                 )
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_sm().child(self.tr("Custom", "Özel")))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(pal::muted())
-                                .child(format!("#{current:06X}")),
-                        ),
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(if custom {
+                            format!("{} #{current:06X}", self.tr("Custom", "Özel"))
+                        } else {
+                            self.tr("Custom colour", "Özel renk").to_string()
+                        }),
                 ),
         );
 
         // Glass
-        let mut glasses = div().flex().flex_wrap().gap_3();
+        let mut glasses = div().flex().flex_wrap().gap(px(8.));
         for (ix, glass) in Glass::ALL.into_iter().enumerate() {
-            let (name, radius, fill, border): (&'static str, f32, f32, f32) = match glass {
-                Glass::Acrylic => ("Acrylic", 10., 0.7, 0.12),
-                Glass::Crystal => ("Crystal", 5., 0.3, 0.25),
-                Glass::Smoked => ("Smoked", 9., 0.95, 0.18),
-                Glass::Soft => (self.tr("Soft", "Yumuşak"), 14., 0.06, 0.04),
+            let name = match glass {
+                Glass::Acrylic => self.tr("Acrylic", "Akrilik"),
+                Glass::Crystal => self.tr("Crystal", "Kristal"),
+                Glass::Smoked => self.tr("Smoked", "Füme"),
+                Glass::Soft => self.tr("Soft", "Yumuşak"),
             };
-            let preview = div()
-                .absolute()
-                .inset_0()
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(-10.))
-                        .top(px(-14.))
-                        .size(px(70.))
-                        .rounded_full()
-                        .bg(pal::accent().opacity(0.55)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(18.))
-                        .top(px(14.))
-                        .w(px(74.))
-                        .h(px(40.))
-                        .rounded(px(radius))
-                        .bg(pal::card().opacity(fill))
-                        .border_1()
-                        .border_color(pal::text().opacity(border)),
-                )
-                .into_any_element();
             glasses = glasses.child(
-                Self::look_tile(("glass", ix), name, a.glass == glass, preview).on_click(
+                widgets::chip(("glass", ix), name, a.glass == glass).on_click(
                     cx.listener(move |this, _, _, cx| this.edit_look(cx, |l| l.glass = glass)),
                 ),
             );
@@ -795,6 +703,7 @@ impl Library {
 
         // Backdrop
         let mut backdrops = div().flex().flex_wrap().gap_3();
+        let mut backdrop_name = "";
         for (ix, kind) in Backdrop::ALL.into_iter().enumerate() {
             let name = match kind {
                 Backdrop::Nebula => self.tr("Nebula", "Bulutsu"),
@@ -807,6 +716,9 @@ impl Library {
                 Backdrop::Plain => self.tr("Plain", "Düz"),
                 Backdrop::Image => self.tr("Your picture…", "Kendi görselin…"),
             };
+            if a.backdrop == kind {
+                backdrop_name = name;
+            }
             // Small previews are always still.
             let preview = div()
                 .absolute()
@@ -856,40 +768,110 @@ impl Library {
             );
         }
 
-        let theme_card = widgets::section(self.tr("Theme and colours", "Tema ve renkler"))
-            .gap_5()
-            .child(row(
-                self.tr("Theme", "Tema"),
-                self.tr(
-                    "Dark, light, or whatever the desktop uses.",
-                    "Koyu, açık ya da masaüstü neyi kullanıyorsa o.",
-                ),
-                themes.into_any_element(),
-            ))
-            .child(row(
+        // One card: a name on the left, the choices on the right, a line between.
+        let line = || div().h(px(1.)).bg(pal::border());
+        let look_row = |label: &'static str, control: gpui::AnyElement| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .py(px(16.))
+                .child(
+                    div()
+                        .w(px(150.))
+                        .flex_none()
+                        .text_sm()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(label),
+                )
+                .child(div().flex_1().min_w_0().child(control))
+        };
+        let open = self.look_backdrops;
+        let backdrop_row = div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .py(px(16.))
+            .child(
+                div()
+                    .size(px(36.))
+                    .flex_none()
+                    .rounded(px(9.))
+                    .bg(pal::accent_soft())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(style::icon("monitor", 18., pal::accent_light())),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(self.tr("Background", "Arka plan")),
+                    )
+                    .child(div().text_xs().text_color(pal::muted()).child(format!(
+                        "{backdrop_name}  ·  {} {}",
+                        Backdrop::ALL.len(),
+                        self.tr("choices", "seçenek")
+                    ))),
+            )
+            .child(
+                style::button(
+                    "backdrop-open",
+                    if open {
+                        self.tr("Close", "Kapat")
+                    } else {
+                        self.tr("Change", "Değiştir")
+                    },
+                    false,
+                )
+                .bg(pal::card())
+                .border_1()
+                .border_color(pal::border())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.look_backdrops = !this.look_backdrops;
+                    cx.notify();
+                })),
+            );
+        let theme_card = style::card()
+            .px(px(22.))
+            .py(px(6.))
+            .flex()
+            .flex_col()
+            .child(look_row(self.tr("Theme", "Tema"), themes.into_any_element()))
+            .child(line())
+            .child(look_row(
                 self.tr("Accent colour", "Vurgu rengi"),
-                self.tr(
-                    "Used for highlights, switches and the logo.",
-                    "Vurgularda, anahtarlarda ve logoda kullanılır.",
-                ),
                 accents.into_any_element(),
             ))
-            .child(row(
+            .child(line())
+            .child(look_row(
                 self.tr("Panel style", "Panel stili"),
-                self.tr(
-                    "How see-through the panels and cards are, and how round.",
-                    "Panellerin ve kartların ne kadar saydam ve yuvarlak olduğu.",
-                ),
                 glasses.into_any_element(),
             ))
-            .child(row(
-                self.tr("Background", "Arka plan"),
-                self.tr(
-                    "Drawn behind the panels. ✦ marks the animated ones.",
-                    "Panellerin arkasında çizilir. ✦ işaretliler hareketli.",
-                ),
-                backdrops.into_any_element(),
-            ));
+            .child(line())
+            .child(backdrop_row)
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .pb(px(18.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(widgets::label(self.tr(
+                            "Drawn behind the panels; the see-through panel styles show it. ✦ marks the animated ones.",
+                            "Panellerin arkasında çizilir; saydam panel stilleri onu gösterir. ✦ işaretliler hareketli.",
+                        )))
+                        .child(backdrops),
+                )
+            });
+        let _ = row;
         let toggle = |id: &'static str,
                       on: bool,
                       cx: &mut Context<Self>,
@@ -904,53 +886,118 @@ impl Library {
                     }
                 }))
         };
-        let layout_card =
-            widgets::section(self.tr("Text, size and motion", "Yazı, boyut ve hareket"))
-                .child(widgets::setting_row(
-                    self.tr("Text size", "Yazı boyutu"),
-                    self.tr(
-                        "Every text and spacing in the window follows it.",
-                        "Penceredeki tüm yazılar ve boşluklar buna göre ölçeklenir.",
-                    ),
-                    sizes,
-                ))
-                .child(widgets::divider())
-                .child(widgets::setting_row(
-                    self.tr("Library cover size", "Kütüphane kapak boyutu"),
-                    self.tr(
-                        "Small, medium or large covers on the Library page.",
-                        "Kütüphane sayfasında küçük, orta ya da büyük kapaklar.",
-                    ),
-                    self.grid_size_chips(cx),
-                ))
-                .child(widgets::divider())
-                .child(widgets::setting_row(
-                    self.tr("Reduce motion", "Hareketi azalt"),
-                    self.tr(
-                        "Animated backgrounds stand still.",
-                        "Hareketli arka planlar durağan kalır.",
-                    ),
-                    toggle("reduce-motion", a.reduce_motion, cx, |l| {
-                        l.reduce_motion = !l.reduce_motion
-                    }),
-                ))
-                .child(widgets::divider())
-                .child(widgets::setting_row(
-                    self.tr("Sounds", "Sesler"),
-                    self.tr(
-                        "When a game starts or stops, a download finishes, or something fails.",
-                        "Oyun başlayınca ya da kapanınca, indirme bitince ya da bir hata olunca.",
-                    ),
-                    toggle("sounds", a.sounds, cx, |l| l.sounds = !l.sounds),
-                ));
-        let console_card = self.render_console_themes(cx);
+        let size_card = widgets::section(self.tr("Text and cover size", "Yazı ve kapak boyutu"))
+            .child(widgets::setting_row(
+                self.tr("Text size", "Yazı boyutu"),
+                self.tr(
+                    "Every text and spacing in the window follows it.",
+                    "Penceredeki tüm yazılar ve boşluklar buna göre ölçeklenir.",
+                ),
+                sizes,
+            ))
+            .child(widgets::divider())
+            .child(widgets::setting_row(
+                self.tr("Library cover size", "Kütüphane kapak boyutu"),
+                self.tr(
+                    "Small, medium or large covers on the Library page.",
+                    "Kütüphane sayfasında küçük, orta ya da büyük kapaklar.",
+                ),
+                self.grid_size_chips(cx),
+            ));
+        let motion_card = widgets::section(self.tr("Motion and sound", "Hareket ve ses"))
+            .child(widgets::setting_row(
+                self.tr("Reduce motion", "Hareketi azalt"),
+                self.tr(
+                    "Animated backgrounds stand still.",
+                    "Hareketli arka planlar durağan kalır.",
+                ),
+                toggle("reduce-motion", a.reduce_motion, cx, |l| {
+                    l.reduce_motion = !l.reduce_motion
+                }),
+            ))
+            .child(widgets::divider())
+            .child(widgets::setting_row(
+                self.tr("Sounds", "Sesler"),
+                self.tr(
+                    "When a game starts or stops, a download finishes, or something fails.",
+                    "Oyun başlayınca ya da kapanınca, indirme bitince ya da bir hata olunca.",
+                ),
+                toggle("sounds", a.sounds, cx, |l| l.sounds = !l.sounds),
+            ));
+        // Three more parts, each a card; the one picked opens under them.
+        let size_note = format!(
+            "{} px  ·  {}",
+            a.font_size(),
+            match a.grid_size {
+                arkor_core::profile::GridSize::Small => self.tr("Small", "Küçük"),
+                arkor_core::profile::GridSize::Medium => self.tr("Medium", "Orta"),
+                arkor_core::profile::GridSize::Large => self.tr("Large", "Büyük"),
+            }
+        );
+        let motion_note = format!(
+            "{}  ·  {}",
+            if a.reduce_motion {
+                self.tr("Motion off", "Hareket kapalı")
+            } else {
+                self.tr("Motion on", "Hareket açık")
+            },
+            if a.sounds {
+                self.tr("Sound on", "Ses açık")
+            } else {
+                self.tr("Sound off", "Ses kapalı")
+            }
+        );
+        let console_note = self.console_theme_name(&self.console_theme().name).to_string();
+        let part = self.look_part;
+        let mut parts = div().flex().flex_wrap().gap(px(16.));
+        for (ix, (icon, title, note)) in [
+            ("layout-grid", self.tr("Text and cover size", "Yazı ve kapak boyutu"), size_note),
+            ("sliders-horizontal", self.tr("Motion and sound", "Hareket ve ses"), motion_note),
+            ("gamepad-2", self.tr("Console theme", "Konsol teması"), console_note),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let on = part == Some(ix);
+            parts = parts.child(
+                style::card()
+                    .id(("look-part", ix))
+                    .flex_1()
+                    .min_w(px(220.))
+                    .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .when(on, |d| d.border_color(pal::accent()))
+                    .hover(|d| d.border_color(pal::accent().opacity(0.55)))
+                    .child(div().pb(px(8.)).child(style::icon(icon, 20., pal::accent_light())))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(div().text_sm().text_color(pal::muted()).child(note))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.look_part = (this.look_part != Some(ix)).then_some(ix);
+                        cx.notify();
+                    })),
+            );
+        }
+        let opened = match part {
+            Some(0) => Some(size_card),
+            Some(1) => Some(motion_card),
+            Some(2) => Some(self.render_console_themes(cx)),
+            _ => None,
+        };
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(16.))
             .child(theme_card)
-            .child(layout_card)
-            .child(console_card)
+            .child(parts)
+            .children(opened)
     }
 
     /// Console mode's themes: the built-in ones, and a theme file to share or take in.

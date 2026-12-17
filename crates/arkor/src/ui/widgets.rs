@@ -10,9 +10,6 @@ pub mod theme {
     use super::super::style::pal;
     use gpui::Hsla;
 
-    pub fn BG() -> Hsla {
-        pal::bg()
-    }
     pub fn PANEL() -> Hsla {
         pal::panel()
     }
@@ -37,9 +34,9 @@ use theme::*;
 
 /// A titled card grouping related settings.
 pub fn section(title: impl Into<SharedString>) -> Div {
-    super::style::card().flex().flex_col().gap_3().p_5().child(
+    super::style::card().flex().flex_col().gap_3().p(px(22.)).child(
         div()
-            .text_base()
+            .text_lg()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(TEXT())
             .child(title.into()),
@@ -62,32 +59,24 @@ pub fn chip(
         .flex()
         .items_center()
         .gap_1p5()
-        .px_3()
-        .py_1()
+        .h(px(30.))
+        .px(px(12.))
         .rounded_full()
         .text_sm()
+        .font_weight(gpui::FontWeight::MEDIUM)
         .cursor_pointer()
-        .border_1()
-        .when(active, |d| {
-            d.bg(pal::accent().opacity(0.16))
-                .border_color(pal::accent().opacity(0.6))
-                .text_color(pal::accent_light())
-        })
+        .when(active, |d| d.bg(pal::text()).text_color(pal::bg().opacity(1.)))
         .when(!active, |d| {
-            d.bg(pal::raised().opacity(0.5))
-                .border_color(pal::border_strong())
+            d.bg(pal::raised())
                 .text_color(pal::text_soft())
-                .hover(|s| {
-                    s.bg(pal::raised())
-                        .border_color(pal::accent().opacity(0.45))
-                })
+                .hover(|s| s.text_color(pal::text()).bg(pal::border()))
         })
         .child(text.into())
 }
 
 /// Filled accent button for the main action on a page (e.g. Play).
 pub fn primary_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    use super::style::{self, pal};
+    use super::style::pal;
     div()
         .id(id)
         .flex()
@@ -95,14 +84,14 @@ pub fn primary_button(id: impl Into<ElementId>, text: impl Into<SharedString>) -
         .items_center()
         .justify_center()
         .gap_2()
-        .px_6()
-        .py_2()
-        .rounded(px(12.))
-        .bg(style::accent_gradient())
+        .h(px(42.))
+        .px(px(20.))
+        .rounded(px(10.))
+        .bg(pal::accent())
         .text_color(pal::on_accent())
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.9))
+        .hover(|s| s.bg(pal::accent_hi()))
         .child(text.into())
 }
 
@@ -123,24 +112,48 @@ pub fn badge(text: impl Into<SharedString>, active: bool) -> Div {
 /// An on/off switch track.
 pub fn switch(on: bool) -> Div {
     use super::style::pal;
-    div()
+    let track = div()
         .flex()
         .flex_none()
-        .w(px(38.))
+        .w(px(36.))
         .h(px(22.))
         .p(px(3.))
         .rounded_full()
         .bg(if on {
             pal::accent()
+        } else if pal::is_light() {
+            pal::hex(0x7d8090)
         } else {
-            pal::border_strong()
+            pal::hex(0x55566e)
         })
         .when(on, |d| d.justify_end())
-        .child(div().size(px(16.)).rounded_full().bg(if on {
-            pal::on_accent()
-        } else {
-            pal::text_soft()
-        }))
+        .child(div().size(px(16.)).rounded_full().bg(gpui::white()));
+    // Its state in words beside it, as on every settings page.
+    let (en, tr) = if on { ("On", "Açık") } else { ("Off", "Kapalı") };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if on { pal::accent_light() } else { pal::muted() })
+                .child(if turkish() { tr } else { en }),
+        )
+        .child(track)
+}
+
+static TURKISH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The language of the words widgets write by themselves (a switch's "On").
+pub fn set_turkish(on: bool) {
+    TURKISH.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn turkish() -> bool {
+    TURKISH.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Full-width row with a label, hint and an on/off switch.

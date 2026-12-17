@@ -70,7 +70,11 @@ fn keyboard_shortcuts_and_console() {
         "Ctrl+Shift+Tab wraps around to the last tab"
     );
 
+    // Esc goes one step up: the area to the game's settings overview, that to the game,
+    // the game to the library.
     cx.simulate_keystrokes("escape");
+    assert!(view.read_with(cx, |l, _| l.game_ui.hub), "Esc: the settings overview");
+    cx.simulate_keystrokes("escape escape");
     assert!(
         matches!(state(cx).0, Some(Selection::Grid)),
         "Esc: back to the library"
@@ -78,7 +82,7 @@ fn keyboard_shortcuts_and_console() {
 
     cx.simulate_keystrokes("ctrl-,");
     assert!(
-        matches!(state(cx).0, Some(Selection::Global)) && !state(cx).3,
+        matches!(state(cx).0, Some(Selection::SettingsHome)) && !state(cx).3,
         "Ctrl+,: Settings"
     );
 
@@ -566,8 +570,8 @@ fn settings_overlay_and_hud_tabs_render() {
     });
     cx.run_until_parked();
     assert!(view.read_with(cx, |l, _| l.profile.mangohud.settings.is_some()));
-    // Esc from the game page goes back to the library.
-    cx.simulate_keystrokes("escape");
+    // Esc, one step at a time, goes back to the library.
+    cx.simulate_keystrokes("escape escape escape");
     assert!(matches!(
         view.read_with(cx, |l, _| l.selection),
         Some(Selection::Grid)
@@ -2333,7 +2337,7 @@ fn command_palette_goes_to_pages_and_games() {
         view.read_with(cx, |l, _| l.palette.is_some()),
         "Ctrl+K opens it"
     );
-    cx.simulate_input("stat");
+    cx.simulate_input("play time");
     cx.simulate_keystrokes("enter");
     assert!(view.read_with(cx, |l, _| l.palette.is_none()
         && l.selection == Some(Selection::Stats)));

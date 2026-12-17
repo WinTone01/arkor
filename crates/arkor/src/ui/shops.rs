@@ -23,6 +23,8 @@ pub(super) struct ShopsState {
     helper_asked: bool,
     /// The store shown; `None` = all of them.
     pub(super) tab: Option<Shop>,
+    /// The account cards are shown although a store is signed in.
+    pub(super) accounts_open: bool,
     pub(super) only_installed: bool,
     pub(super) query: String,
     owned: HashMap<Shop, Vec<Owned>>,

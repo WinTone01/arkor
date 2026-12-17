@@ -68,7 +68,7 @@ pub mod pal {
     use gpui::{Hsla, rgb};
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-    pub const DEFAULT_ACCENT: u32 = 0x8b5cf6;
+    pub const DEFAULT_ACCENT: u32 = 0x5245de;
 
     static ACCENT: AtomicU32 = AtomicU32::new(DEFAULT_ACCENT);
     static GLASS: AtomicU8 = AtomicU8::new(0);
@@ -109,6 +109,9 @@ pub mod pal {
     fn c(hex: u32) -> Hsla {
         rgb(hex).into()
     }
+    pub fn hex(hex: u32) -> Hsla {
+        c(hex)
+    }
     fn pick(dark: u32, light: u32) -> Hsla {
         c(if is_light() { light } else { dark })
     }
@@ -119,43 +122,62 @@ pub mod pal {
         }
     }
 
+    /// The page: behind the content of every page.
     pub fn bg() -> Hsla {
-        pick(0x030304, 0xeef0f4)
+        pick(0x0c0c14, 0xffffff)
     }
+    /// The sidebar.
     pub fn panel() -> Hsla {
-        pick(0x09090c, 0xf7f8fa)
+        pick(0x161625, 0xf6f7fa)
     }
     pub fn card() -> Hsla {
-        pick(0x0d0d11, 0xffffff)
+        pick(0x1c1b30, 0xffffff)
     }
+    /// Fields, quiet buttons and chips.
     pub fn raised() -> Hsla {
-        pick(0x15151a, 0xe9ebf0)
+        pick(0x29293e, 0xf4f5f8)
     }
     pub fn border() -> Hsla {
-        pick(0x1f1f25, 0xdcdfe5)
+        pick(0x34344a, 0xe3e5eb)
     }
     pub fn border_strong() -> Hsla {
-        pick(0x2b2b33, 0xc8ccd4)
+        pick(0x45455e, 0xd3d6de)
     }
     pub fn text() -> Hsla {
-        pick(0xf4f4f5, 0x16171b)
+        pick(0xf6f6fe, 0x171922)
     }
     /// Secondary text that still reads as body text.
     pub fn text_soft() -> Hsla {
-        pick(0xd4d4d8, 0x33363d)
+        pick(0xdcdcec, 0x2e313c)
     }
     pub fn muted() -> Hsla {
-        pick(0x8b8b96, 0x5d616b)
+        pick(0xb9bad1, 0x656978)
     }
     pub fn faint() -> Hsla {
-        pick(0x5d5d68, 0x8b909a)
+        pick(0x8788a2, 0x8b8f9c)
+    }
+    /// The track of a progress bar.
+    pub fn track() -> Hsla {
+        pick(0x34344a, 0xe2e3ec)
+    }
+    /// A soft accent fill: the chosen sidebar entry, the tile behind an icon.
+    pub fn accent_soft() -> Hsla {
+        if is_light() {
+            lift(accent(), 0.0).opacity(0.13)
+        } else {
+            accent().opacity(0.26)
+        }
     }
     pub fn accent() -> Hsla {
         c(ACCENT.load(Ordering::Relaxed))
     }
     /// Accent for text and small marks (lighter on dark, darker on light).
     pub fn accent_light() -> Hsla {
-        lift(accent(), if is_light() { -0.1 } else { 0.12 })
+        if is_light() {
+            lift(accent(), -0.04)
+        } else {
+            lift(accent(), 0.2)
+        }
     }
     pub fn accent_hi() -> Hsla {
         lift(accent(), 0.1)
@@ -178,54 +200,54 @@ pub mod pal {
         c(0xfbbf24)
     }
     pub fn success() -> Hsla {
-        c(0x34d399)
+        pick(0x67e7bc, 0x137957)
     }
 
-    /// Fill, border and corner radius of panels and cards for the chosen glass style.
+    /// Fills, border and card corners for the chosen panel style. `panel` is the sidebar,
+    /// `page` the area the pages draw on; the see-through styles let the background show.
     pub struct GlassSpec {
         pub panel: Hsla,
+        pub page: Hsla,
         pub card: Hsla,
         pub border: Hsla,
-        pub panel_radius: f32,
         pub card_radius: f32,
     }
 
     pub fn glass_spec() -> GlassSpec {
-        let tint = |a: f32| {
-            if is_light() {
-                c(0x000000).opacity(a)
-            } else {
-                c(0xffffff).opacity(a)
-            }
-        };
+        let light = is_light();
         match glass() {
             Glass::Acrylic => GlassSpec {
-                panel: panel().opacity(if is_light() { 0.75 } else { 0.6 }),
-                card: card().opacity(if is_light() { 0.85 } else { 0.72 }),
+                panel: panel().opacity(if light { 0.8 } else { 0.7 }),
+                page: bg().opacity(if light { 0.86 } else { 0.76 }),
+                card: card().opacity(if light { 0.9 } else { 0.8 }),
                 border: border(),
-                panel_radius: 22.,
-                card_radius: 18.,
-            },
-            Glass::Crystal => GlassSpec {
-                panel: panel().opacity(if is_light() { 0.45 } else { 0.3 }),
-                card: card().opacity(if is_light() { 0.55 } else { 0.38 }),
-                border: tint(0.13),
-                panel_radius: 12.,
-                card_radius: 9.,
-            },
-            Glass::Smoked => GlassSpec {
-                panel: panel().opacity(0.92),
-                card: card().opacity(0.96),
-                border: border_strong(),
-                panel_radius: 20.,
                 card_radius: 16.,
             },
+            Glass::Crystal => GlassSpec {
+                panel: panel().opacity(if light { 0.55 } else { 0.42 }),
+                page: bg().opacity(if light { 0.6 } else { 0.45 }),
+                card: card().opacity(if light { 0.65 } else { 0.5 }),
+                border: if light {
+                    c(0x000000).opacity(0.1)
+                } else {
+                    c(0xffffff).opacity(0.12)
+                },
+                card_radius: 12.,
+            },
+            Glass::Smoked => GlassSpec {
+                panel: lift(panel(), -0.03).opacity(0.94),
+                page: lift(bg(), -0.02).opacity(0.94),
+                card: card().opacity(0.97),
+                border: border_strong(),
+                card_radius: 14.,
+            },
+            // Flat and solid: Arkor's own look.
             Glass::Soft => GlassSpec {
-                panel: tint(0.035),
-                card: tint(0.05),
-                border: tint(0.025),
-                panel_radius: 28.,
-                card_radius: 24.,
+                panel: panel(),
+                page: bg(),
+                card: card(),
+                border: border(),
+                card_radius: 14.,
             },
         }
     }
@@ -268,14 +290,9 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
         .text_color(color)
 }
 
-/// The outer framed panels (sidebar, content).
+/// The sidebar's surface.
 pub fn panel() -> Div {
-    let g = pal::glass_spec();
-    div()
-        .rounded(px(g.panel_radius))
-        .border_1()
-        .border_color(g.border)
-        .bg(g.panel)
+    div().bg(pal::glass_spec().panel)
 }
 
 /// A card inside the content panel.
@@ -320,16 +337,16 @@ pub fn logo(size: f32) -> impl IntoElement {
 /// A square button holding only an icon, centred.
 pub fn icon_button(id: impl Into<ElementId>, icon_name: &str, primary: bool) -> Stateful<Div> {
     button(id, SharedString::default(), primary)
-        .size(px(32.))
+        .size(px(36.))
         .p_0()
         .gap_0()
         .child(icon(
             icon_name,
-            14.,
+            16.,
             if primary {
                 pal::on_accent()
             } else {
-                pal::muted()
+                pal::text()
             },
         ))
 }
@@ -345,30 +362,27 @@ pub fn button(
         .flex_none()
         .items_center()
         .justify_center()
-        .gap_1p5()
-        .px_3()
-        .py_1p5()
+        .gap(px(7.))
+        .h(px(36.))
+        .px(px(12.))
         .rounded(px(9.))
         .text_sm()
-        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .border_1()
         .when(primary, |s| {
             s.bg(pal::accent())
-                .border_color(pal::accent())
                 .text_color(pal::on_accent())
-                .hover(|h| h.opacity(0.88))
+                .hover(|h| h.bg(pal::accent_hi()))
         })
         .when(!primary, |s| {
-            s.border_color(pal::border_strong())
-                .bg(pal::raised().opacity(0.6))
-                .text_color(pal::text_soft())
-                .hover(|h| h.bg(pal::raised()).border_color(pal::accent().opacity(0.5)))
+            s.bg(pal::raised())
+                .text_color(pal::text())
+                .hover(|h| h.bg(pal::lift(pal::raised(), if pal::is_light() { -0.035 } else { 0.05 })))
         })
         .child(label.into())
 }
 
-/// Segmented tab strip in a framed card. `tabs` are (icon, label).
+/// A row of tabs as pills. `tabs` are (icon, label).
 pub fn tab_strip<V: 'static>(
     id: &'static str,
     tabs: &[(&'static str, &'static str)],
@@ -376,41 +390,18 @@ pub fn tab_strip<V: 'static>(
     cx: &mut Context<V>,
     on_select: impl Fn(&mut V, usize, &mut Context<V>) + Clone + 'static,
 ) -> Div {
-    card()
-        .p_1p5()
+    div()
         .flex()
         .flex_wrap()
-        .gap_1()
+        .gap(px(8.))
         .children(tabs.iter().enumerate().map(|(i, &(icon_name, label))| {
             let active = i == selected;
             let on_select = on_select.clone();
-            div()
-                .id((id, i))
-                .flex()
-                .items_center()
-                .gap_2()
-                .px_3p5()
-                .py_2()
-                .rounded(px(12.))
-                .text_sm()
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(active, |s| {
-                    s.bg(pal::text().opacity(0.07))
-                        .text_color(pal::accent_light())
-                })
-                .when(!active, |s| {
-                    s.text_color(pal::muted())
-                        .hover(|h| h.text_color(pal::text()).bg(pal::text().opacity(0.04)))
-                })
+            pill((id, i), active)
                 .child(icon(
                     icon_name,
                     15.,
-                    if active {
-                        pal::accent_light()
-                    } else {
-                        pal::muted()
-                    },
+                    if active { pal::bg().opacity(1.) } else { pal::muted() },
                 ))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| on_select(this, i, cx)))
@@ -421,15 +412,13 @@ pub fn tab_strip<V: 'static>(
 pub fn tag(label: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex_none()
-        .px_2()
-        .py_0p5()
-        .rounded_full()
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(6.))
         .text_xs()
-        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(color)
-        .bg(color.opacity(0.12))
-        .border_1()
-        .border_color(color.opacity(0.25))
+        .bg(color.opacity(0.13))
         .child(label.into())
 }
 
@@ -455,8 +444,8 @@ impl NavEntry {
     }
 }
 
-/// A vertical list of a page's sections (Settings, a game's settings, Add game). The page
-/// draws the selected section to its right, so every page with sections works the same way.
+/// A page's sections (Settings parts, Downloads, Add game) as a row of pills; the page draws
+/// the chosen one under it, so every page with sections works the same way.
 pub fn side_nav<V: 'static>(
     id: &'static str,
     entries: Vec<NavEntry>,
@@ -465,64 +454,67 @@ pub fn side_nav<V: 'static>(
     on_select: impl Fn(&mut V, usize, &mut Context<V>) + Clone + 'static,
 ) -> Div {
     div()
-        .w(px(208.))
-        .flex_none()
         .flex()
-        .flex_col()
-        .gap_0p5()
+        .flex_wrap()
+        .gap(px(8.))
         .children(entries.into_iter().enumerate().map(|(i, e)| {
             let active = selected == Some(i);
             let on_select = on_select.clone();
-            div()
-                .id((id, i))
-                .flex()
-                .items_center()
-                .gap_2p5()
-                .px_3()
-                .py_2()
-                .rounded(px(10.))
-                .text_sm()
-                .cursor_pointer()
-                .border_1()
-                .when(active, |s| {
-                    s.bg(pal::accent().opacity(0.12))
-                        .border_color(pal::accent().opacity(0.35))
-                        .text_color(pal::text())
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                })
-                .when(!active, |s| {
-                    s.border_color(gpui::transparent_black())
-                        .text_color(pal::muted())
-                        .hover(|h| h.text_color(pal::text()).bg(pal::text().opacity(0.05)))
-                })
+            pill((id, i), active)
                 .child(icon(
                     e.icon,
-                    16.,
-                    if active {
-                        pal::accent_light()
-                    } else {
-                        pal::muted()
-                    },
+                    15.,
+                    if active { pal::bg().opacity(1.) } else { pal::muted() },
                 ))
-                .child(div().flex_1().min_w_0().truncate().child(e.label))
+                .child(e.label)
                 .children(e.badge.map(|b| {
                     div()
-                        .px_1p5()
+                        .px(px(6.))
                         .rounded_full()
                         .text_xs()
-                        .bg(pal::accent().opacity(0.2))
-                        .text_color(pal::accent_light())
+                        .bg(if active {
+                            pal::bg().opacity(0.2)
+                        } else {
+                            pal::accent_soft()
+                        })
+                        .text_color(if active {
+                            pal::bg().opacity(1.)
+                        } else {
+                            pal::accent_light()
+                        })
                         .child(b)
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| on_select(this, i, cx)))
         }))
 }
 
-/// A page with sections: `nav` on the left, the selected section's content on the right.
+/// A section pill: dark when chosen (light on a dark theme), quiet otherwise.
+pub fn pill(id: impl Into<ElementId>, active: bool) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(7.))
+        .h(px(34.))
+        .px(px(13.))
+        .rounded_full()
+        .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .when(active, |s| s.bg(pal::text()).text_color(pal::bg().opacity(1.)))
+        .when(!active, |s| {
+            s.bg(pal::raised())
+                .text_color(pal::text_soft())
+                .hover(|h| h.text_color(pal::text()).bg(pal::border()))
+        })
+}
+
+/// A page with sections: the pills on top, the chosen section under them.
 pub fn with_side_nav(nav: impl IntoElement, content: impl IntoElement) -> Div {
-    div().flex().items_start().gap_5().child(nav).child(
+    div().flex().flex_col().gap(px(20.)).child(nav).child(
         div()
-            .flex_1()
+            .w_full()
             .min_w_0()
             .flex()
             .flex_col()
@@ -538,14 +530,14 @@ pub fn back_link(id: &'static str, label: impl Into<SharedString>) -> Stateful<D
         .flex()
         .flex_none()
         .items_center()
-        .gap_1p5()
-        .px_2()
+        .gap(px(9.))
         .py_1()
         .rounded(px(8.))
         .text_sm()
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(pal::muted())
         .cursor_pointer()
-        .hover(|s| s.text_color(pal::text()).bg(pal::text().opacity(0.05)))
-        .child(icon("arrow-left", 15., pal::muted()))
+        .hover(|s| s.text_color(pal::text()))
+        .child(icon("arrow-left", 16., pal::muted()))
         .child(label.into())
 }

@@ -79,7 +79,7 @@ impl Library {
     }
 
     /// The selected game's saves, unless its store keeps none.
-    fn saves_shown(&self) -> Option<&Info> {
+    pub(super) fn saves_shown(&self) -> Option<&Info> {
         self.saves
             .info
             .as_ref()
@@ -284,7 +284,7 @@ impl Library {
     }
 
     /// "3 h ago", with the date for older ones.
-    fn saves_when(&self, at: u64) -> String {
+    pub(super) fn saves_when(&self, at: u64) -> String {
         let secs = arkor_core::stats::now().saturating_sub(at);
         match secs {
             0..60 => self.tr("just now", "az önce").to_string(),

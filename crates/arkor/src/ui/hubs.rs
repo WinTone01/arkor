@@ -1,0 +1,312 @@
+//! Overview pages made of cards: "Other tools" and the Settings overview. Each card opens
+//! one page; nothing is set here, so every option stays where it was, one click further.
+
+use gpui::prelude::FluentBuilder;
+use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
+
+use super::global_page::SettingsTab;
+use super::shell::Nav;
+use super::style::{self, pal};
+use super::{Library, Selection};
+
+/// Where a card leads.
+#[derive(Clone, Copy)]
+enum Goes {
+    Nav(Nav),
+    Settings(SettingsTab),
+    Friends,
+    RequiredTools,
+}
+
+impl Library {
+    /// The link above a page back to where it was opened from.
+    pub(super) fn back_target(&self) -> Option<(&'static str, Nav)> {
+        let library = (self.nav_title(Nav::Library), Nav::Library);
+        match self.selection? {
+            Selection::Global if self.global_hud_tab => Some((self.nav_title(Nav::Tools), Nav::Tools)),
+            Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
+            Selection::Protons
+            | Selection::Emulators
+            | Selection::Stats
+            | Selection::Bench
+            | Selection::System
+            | Selection::Shops
+            | Selection::Friends => Some((self.nav_title(Nav::Tools), Nav::Tools)),
+            // An open way of adding has its own link back to the cards.
+            Selection::Add if self.add.open => None,
+            Selection::Tools | Selection::SettingsHome | Selection::Downloads | Selection::Add => {
+                Some(library)
+            }
+            Selection::Grid | Selection::Game(_) => None,
+        }
+    }
+
+    /// A settings part's title and its one-line description.
+    pub(super) fn settings_tab_text(&self, tab: SettingsTab) -> (&'static str, &'static str) {
+        match tab {
+            SettingsTab::General => (
+                self.tr("General", "Genel"),
+                self.tr("Language, starting and the window", "Dil, açılış ve pencere"),
+            ),
+            SettingsTab::Appearance => (
+                self.tr("Appearance", "Görünüm"),
+                self.tr("Themes, colours and effects", "Temalar, renkler ve efektler"),
+            ),
+            SettingsTab::Defaults => (
+                self.tr("Game defaults", "Oyun varsayılanları"),
+                self.tr("What every game gets", "Tüm oyunlar için tercihler"),
+            ),
+            SettingsTab::Integrations => (
+                self.tr("Connections", "Bağlantılar"),
+                self.tr("SteamGridDB and other services", "SteamGridDB ve diğer hizmetler"),
+            ),
+            SettingsTab::Backups => (
+                self.tr("Backups", "Yedekler"),
+                self.tr("Game saves and settings", "Oyun kayıtları ve ayarlar"),
+            ),
+            SettingsTab::Shortcuts => (
+                self.tr("Shortcuts", "Kısayollar"),
+                self.tr("Quick keys on the keyboard", "Klavye ile hızlı erişim"),
+            ),
+        }
+    }
+
+    /// A card of an overview page: an icon on a soft tile, a name and what is inside.
+    fn hub_card(
+        &self,
+        id: (&'static str, usize),
+        icon: &'static str,
+        title: &'static str,
+        note: impl Into<SharedString>,
+        goes: Goes,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.hub_card_with(id, icon, title, note, cx)
+            .on_click(cx.listener(move |this, _, w, cx| match goes {
+                Goes::Nav(Nav::Library) => this.toggle_console(w, cx),
+                Goes::Nav(nav) => this.go(nav, cx),
+                Goes::Settings(tab) => this.open_settings(tab, cx),
+                Goes::Friends => this.select(Selection::Friends, cx),
+                Goes::RequiredTools => {
+                    this.downloads_show_tools();
+                    this.go(Nav::Downloads, cx)
+                }
+            }))
+    }
+
+    /// A card without its click, for pages that open something of their own.
+    pub(super) fn hub_card_with(
+        &self,
+        id: (&'static str, usize),
+        icon: &'static str,
+        title: &'static str,
+        note: impl Into<SharedString>,
+        _cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        style::card()
+            .id(id)
+            .flex_1()
+            .min_w(px(220.))
+            .p(px(22.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .cursor_pointer()
+            .hover(|s| s.border_color(pal::accent().opacity(0.55)))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .mb(px(10.))
+                    .child(
+                        div()
+                            .size(px(42.))
+                            .rounded(px(10.))
+                            .bg(pal::accent_soft())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(style::icon(icon, 20., pal::accent_light())),
+                    )
+                    .child(style::icon("chevron-right", 17., pal::muted())),
+            )
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(pal::text())
+                    .child(title),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(pal::muted())
+                    .child(note.into()),
+            )
+    }
+
+    /// Cards three to a row (two, then one, as the window narrows).
+    pub(super) fn hub_grid(&self, cards: Vec<gpui::AnyElement>) -> Div {
+        self.hub_grid_max(cards, 3)
+    }
+
+    /// Cards at most `max` to a row.
+    pub(super) fn hub_grid_max(&self, cards: Vec<gpui::AnyElement>, max: usize) -> Div {
+        let per_row = max.min(if self.viewport_w >= 1180. {
+            3
+        } else if self.viewport_w >= 860. {
+            2
+        } else {
+            1
+        });
+        let mut grid = div().flex().flex_col().gap(px(16.));
+        let mut cards = cards.into_iter().peekable();
+        while cards.peek().is_some() {
+            let mut row = div().flex().gap(px(16.));
+            let mut n = 0;
+            for card in cards.by_ref().take(per_row) {
+                row = row.child(card);
+                n += 1;
+            }
+            // A short last row keeps the cards' width.
+            for _ in n..per_row {
+                row = row.child(div().flex_1().min_w(px(220.)));
+            }
+            grid = grid.child(row);
+        }
+        grid
+    }
+
+    pub(super) fn render_tools_hub(&mut self, cx: &mut Context<Self>) -> Div {
+        // The console card goes to console mode (marked with Nav::Library, which no card uses).
+        let mut entries: Vec<(&'static str, Nav, &'static str, &'static str)> = vec![
+            (
+                "clock",
+                Nav::Stats,
+                self.nav_title(Nav::Stats),
+                self.tr("What have I played most?", "En çok ne oynadım?"),
+            ),
+            (
+                "link",
+                Nav::Shops,
+                self.nav_title(Nav::Shops),
+                self.tr("My accounts and games", "Hesaplarım ve oyunlarım"),
+            ),
+            (
+                "gamepad-2",
+                Nav::Library,
+                self.tr("Console mode", "Konsol modu"),
+                self.tr("Play with a gamepad", "Oyun koluyla oyna"),
+            ),
+            (
+                "joystick",
+                Nav::Emulators,
+                self.nav_title(Nav::Emulators),
+                self.tr("Manage emulators", "Emülatörleri yönet"),
+            ),
+            (
+                "sliders-horizontal",
+                Nav::Bench,
+                self.nav_title(Nav::Bench),
+                self.tr("Compare settings", "Ayarları karşılaştır"),
+            ),
+            (
+                "monitor",
+                Nav::Overlay,
+                self.nav_title(Nav::Overlay),
+                self.tr("Frame rate and temperatures", "Kare hızı ve sıcaklık"),
+            ),
+            (
+                "hard-drive",
+                Nav::System,
+                self.nav_title(Nav::System),
+                self.tr("Hardware and storage", "Donanım ve depolama"),
+            ),
+            (
+                "settings-2",
+                Nav::Protons,
+                self.nav_title(Nav::Protons),
+                self.tr("Proton for Windows games", "Windows oyunları için Proton"),
+            ),
+            (
+                "folder-open",
+                Nav::Settings,
+                self.tr("Backups", "Yedekler"),
+                self.tr("Keep my saves safe", "Kayıtlarımı koru"),
+            ),
+        ];
+        entries.push((
+            "download",
+            Nav::Downloads,
+            self.tr("Required tools", "Gereken araçlar"),
+            self.tr("Check what is missing", "Eksikleri kontrol et"),
+        ));
+        entries.push((
+            "users",
+            Nav::Add,
+            self.tr("Friends", "Arkadaşlar"),
+            self.tr("Who is online?", "Kimler çevrimiçi?"),
+        ));
+        let mut cards = Vec::new();
+        for (ix, (icon, nav, title, note)) in entries.into_iter().enumerate() {
+            let goes = if nav == Nav::Settings {
+                Goes::Settings(SettingsTab::Backups)
+            } else if nav == Nav::Add {
+                Goes::Friends
+            } else if nav == Nav::Downloads {
+                Goes::RequiredTools
+            } else {
+                Goes::Nav(nav)
+            };
+            cards.push(
+                self.hub_card(("tool-card", ix), icon, title, note, goes, cx)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .child(Self::header(self.nav_title(Nav::Tools), ""))
+            .child(self.hub_grid(cards))
+    }
+
+    pub(super) fn render_settings_hub(&mut self, cx: &mut Context<Self>) -> Div {
+        let icons = [
+            "settings-2",
+            "monitor",
+            "gamepad-2",
+            "link",
+            "folder-open",
+            "list",
+        ];
+        let mut cards = Vec::new();
+        for (ix, tab) in SettingsTab::ALL.into_iter().enumerate() {
+            let (title, note) = self.settings_tab_text(tab);
+            cards.push(
+                self.hub_card(
+                    ("settings-card", ix),
+                    icons[ix],
+                    title,
+                    note,
+                    Goes::Settings(tab),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        let update = self.app_update.available.is_some();
+        div()
+            .child(Self::header(self.nav_title(Nav::Settings), ""))
+            .child(self.hub_grid(cards))
+            .when(update, |d| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(pal::muted())
+                        .child(self.tr(
+                            "A newer Arkor is ready: General shows it.",
+                            "Arkor'un yeni sürümü hazır: Genel'de görünür.",
+                        )),
+                )
+            })
+    }
+}

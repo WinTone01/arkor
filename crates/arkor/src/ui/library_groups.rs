@@ -3,10 +3,10 @@
 //! use, which stay current by themselves (a game that starts to match shows up).
 
 use gpui::prelude::FluentBuilder;
-use gpui::{Context, Div, div, prelude::*, px};
+use gpui::{Context, Div, div, prelude::*};
 
-use super::style::{self, pal};
-use super::{Library, Sort, library_views::Smart, widgets};
+use super::style::pal;
+use super::{Library, Sort, library_views::Smart};
 
 /// What the library can be grouped by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,7 @@ impl Sort {
 }
 
 impl Library {
-    fn facet_name(&self, f: Facet) -> &'static str {
+    pub(super) fn facet_name(&self, f: Facet) -> &'static str {
         match f {
             Facet::Status => self.tr("Status", "Durum"),
             Facet::Store => self.tr("Store", "Mağaza"),
@@ -210,7 +210,7 @@ impl Library {
     }
 
     /// The view in use, as a saved view named `name`.
-    fn current_view(&self, name: &str) -> arkor_core::profile::SavedView {
+    pub(super) fn current_view(&self, name: &str) -> arkor_core::profile::SavedView {
         arkor_core::profile::SavedView {
             name: name.to_string(),
             shelf: self.filter.smart.map(|s| s.key().to_string()),
@@ -228,7 +228,7 @@ impl Library {
         }
     }
 
-    fn open_view(&mut self, v: &arkor_core::profile::SavedView, cx: &mut Context<Self>) {
+    pub(super) fn open_view(&mut self, v: &arkor_core::profile::SavedView, cx: &mut Context<Self>) {
         self.filter.smart = v.shelf.as_deref().and_then(Smart::from_key);
         self.filter.genre = v.genre.clone();
         self.filter.status = v.status;
@@ -245,7 +245,7 @@ impl Library {
         cx.notify();
     }
 
-    fn any_filter(&self) -> bool {
+    pub(super) fn any_filter(&self) -> bool {
         let f = &self.filter;
         f.smart.is_some()
             || f.genre.is_some()
@@ -254,112 +254,5 @@ impl Library {
             || f.only.is_some()
             || self.global.library_group.is_some()
             || !self.search_text.trim().is_empty()
-    }
-
-    /// Saved views, "group by", "only these" and "save this view".
-    pub(super) fn render_views_bar(&mut self, cx: &mut Context<Self>) -> Div {
-        let mut row = div().flex().flex_wrap().items_center().gap_1p5();
-        // Saved views first.
-        let views = self.global.views.clone();
-        if !views.is_empty() {
-            row = row.child(style::icon("bookmark", 14., pal::faint()));
-        }
-        for (ix, v) in views.into_iter().enumerate() {
-            let on = self.current_view(&v.name) == v;
-            let open = v.clone();
-            row = row.child(
-                widgets::chip(("view", ix), v.name.clone(), on)
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_view(&open, cx))),
-            );
-            if on {
-                let name = v.name.clone();
-                row = row.child(
-                    widgets::chip(("view-del", ix), "✕", false).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.global.views.retain(|x| x.name != name);
-                            this.save_global();
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-        }
-        // Group by.
-        row = row.child(div().w(px(8.))).child(
-            div()
-                .text_xs()
-                .text_color(pal::faint())
-                .child(self.tr("Group by", "Grupla:")),
-        );
-        let current = self.library_group();
-        for (ix, f) in std::iter::once(None)
-            .chain(Facet::ALL.into_iter().map(Some))
-            .enumerate()
-        {
-            let label = match f {
-                None => self.tr("None", "Yok"),
-                Some(f) => self.facet_name(f),
-            };
-            row = row.child(
-                widgets::chip(("group-by", ix), label, current == f).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.global.library_group = f.map(|f| f.key().to_string());
-                        this.save_global();
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        // "Only these".
-        if let Some((f, v)) = self.filter.only.clone() {
-            row = row.child(
-                widgets::chip(
-                    "only-clear",
-                    format!("{}: {v}  ✕", self.facet_name(f)),
-                    true,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.filter.only = None;
-                    this.apply_filter();
-                    cx.notify();
-                })),
-            );
-        }
-        // Save this view.
-        if self.any_filter() {
-            if self.views_naming {
-                let input = self.submit_field(
-                    "view-name",
-                    self.tr("Name of the view, then Enter", "Görünümün adı, sonra Enter"),
-                    cx,
-                    |this, text, cx| {
-                        let name = text.trim().to_string();
-                        if !name.is_empty() {
-                            let v = this.current_view(&name);
-                            this.global.views.retain(|x| x.name != name);
-                            this.global.views.push(v);
-                            this.save_global();
-                        }
-                        this.views_naming = false;
-                        this.fields.remove("view-name");
-                        cx.notify();
-                    },
-                );
-                row = row.child(div().w(px(240.)).child(input));
-            } else {
-                row = row.child(
-                    widgets::chip(
-                        "view-save",
-                        self.tr("Save this view", "Bu görünümü kaydet"),
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.views_naming = true;
-                        cx.notify();
-                    })),
-                );
-            }
-        }
-        row
     }
 }

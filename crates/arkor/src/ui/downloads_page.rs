@@ -189,7 +189,7 @@ pub(super) fn progress_bar(fraction: Option<f32>) -> Div {
         .h(px(6.))
         .w_full()
         .rounded_full()
-        .bg(pal::raised())
+        .bg(pal::track())
         .overflow_hidden();
     match fraction {
         Some(f) => track.child(
@@ -197,7 +197,7 @@ pub(super) fn progress_bar(fraction: Option<f32>) -> Div {
                 .h_full()
                 .w(gpui::relative(f.max(0.02)))
                 .rounded_full()
-                .bg(style::accent_gradient()),
+                .bg(pal::accent()),
         ),
         None => track.child(
             div()
@@ -752,7 +752,7 @@ impl Library {
             let tools = self.render_system_tools(cx);
             return div()
                 .child(Self::header(
-                    self.tr("Downloads", "İndirilenler"),
+                    self.tr("Downloads", "İndirmeler"),
                     self.tr(
                         "Optional programs Arkor works with, from your distribution's packages.",
                         "Arkor'un birlikte çalıştığı, dağıtımının paketlerinden gelen isteğe bağlı programlar.",
@@ -768,7 +768,13 @@ impl Library {
             let protons = tools::installed_protons().len();
             content = content.child(self.render_required(protons, cx));
             return div()
-                .child(Self::header(self.tr("Downloads", "İndirilenler"), ""))
+                .child(Self::header(
+                    self.tr("Downloads", "İndirmeler"),
+                    self.tr(
+                        "Games, tools and updates in one place.",
+                        "Oyunlar, araçlar ve güncellemeler tek yerde.",
+                    ),
+                ))
                 .child(style::with_side_nav(nav, content));
         }
         let shown: Vec<Row> = rows
@@ -804,7 +810,7 @@ impl Library {
 
         div()
             .child(Self::header(
-                self.tr("Downloads", "İndirilenler"),
+                self.tr("Downloads", "İndirmeler"),
                 self.tr(
                     "What Arkor is downloading, what games need, and everything it has downloaded. Removing a tool does not change games it was installed into.",
                     "Arkor'un indirdikleri, oyunların ihtiyaç duydukları ve indirilmiş her şey. Bir aracı silmek, kurulduğu oyunları değiştirmez.",

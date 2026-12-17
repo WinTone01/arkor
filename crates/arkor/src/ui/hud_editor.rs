@@ -241,19 +241,40 @@ impl Library {
                 .child(self.hud_text(cx))
                 .child(self.hud_blacklist(hud, cx)),
         };
+        let place = div()
+            .flex_1()
+            .min_w(px(260.))
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .text_size(px(17.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(style::pal::text())
+                    .child(self.tr(
+                        "Where on the screen?",
+                        "Ekranın neresinde görünsün?",
+                    )),
+            )
+            .child(self.big_position_grid(hud, cx))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(style::pal::muted())
+                    .child(format!(
+                        "{}  ·  {}",
+                        self.hud_place_name(hud.position),
+                        match hud.orientation {
+                            Orientation::Vertical => self.t().vertical,
+                            Orientation::Horizontal => self.t().horizontal,
+                        }
+                    )),
+            );
         div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(
-                style::card()
-                    .p_5()
-                    .flex()
-                    .flex_wrap()
-                    .gap_6()
-                    .child(self.preview(hud))
-                    .child(div().flex_1().min_w(px(260.)).child(self.presets(hud, cx))),
-            )
+            .gap(px(20.))
             .child(style::tab_strip(
                 "hud-tab",
                 &tabs,
@@ -264,7 +285,76 @@ impl Library {
                     cx.notify();
                 },
             ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(18.))
+                    .child(self.preview(hud))
+                    .child(place),
+            )
             .child(body)
+    }
+
+    fn hud_place_name(&self, pos: Position) -> &'static str {
+        match pos {
+            Position::TopLeft => self.tr("Top left corner", "Sol üst köşe"),
+            Position::TopCenter => self.tr("Top middle", "Üst orta"),
+            Position::TopRight => self.tr("Top right corner", "Sağ üst köşe"),
+            Position::MiddleLeft => self.tr("Left edge", "Sol kenar"),
+            Position::MiddleRight => self.tr("Right edge", "Sağ kenar"),
+            Position::BottomLeft => self.tr("Bottom left corner", "Sol alt köşe"),
+            Position::BottomCenter => self.tr("Bottom middle", "Alt orta"),
+            Position::BottomRight => self.tr("Bottom right corner", "Sağ alt köşe"),
+        }
+    }
+
+    /// The screen as nine wide cells: the HUD's place is ticked.
+    fn big_position_grid(&self, hud: &HudSettings, cx: &mut Context<Self>) -> Div {
+        use super::style::{self, pal};
+        let mut grid = div().flex().flex_col().gap(px(10.));
+        for row in 0..3u8 {
+            let mut line = div().flex().gap(px(10.));
+            for col in 0..3u8 {
+                let cell = div()
+                    .flex_1()
+                    .h(px(34.))
+                    .rounded(px(8.))
+                    .flex()
+                    .items_center()
+                    .justify_center();
+                line = line.child(match Position::from_cell(row, col) {
+                    Some(pos) => {
+                        let active = hud.position == pos;
+                        cell.id(("big-pos", (row * 3 + col) as usize))
+                            .cursor_pointer()
+                            .bg(if active { pal::accent_soft() } else { pal::raised() })
+                            .when(!active, |d| d.hover(|s| s.bg(pal::border())))
+                            .child(if active {
+                                style::icon("check", 16., pal::accent_light()).into_any_element()
+                            } else {
+                                div()
+                                    .size(px(5.))
+                                    .rounded_full()
+                                    .bg(pal::muted())
+                                    .into_any_element()
+                            })
+                            .tooltip({
+                                let name = self.hud_place_name(pos);
+                                move |_, cx| super::widgets::tip(name.into(), cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.edit_hud(cx, |h| h.position = pos)
+                            }))
+                            .into_any_element()
+                    }
+                    // The centre is not a MangoHud position: leave a hole.
+                    None => cell.into_any_element(),
+                });
+            }
+            grid = grid.child(line);
+        }
+        grid
     }
 
     fn presets(&self, hud: &HudSettings, cx: &mut Context<Self>) -> Div {
@@ -327,35 +417,6 @@ impl Library {
                     "Bir Steam Deck hazır ayarı açık: MangoHud burada seçilen göstergeleri yok sayar.",
                 )))
             })
-    }
-
-    fn position_grid(&self, hud: &HudSettings, cx: &mut Context<Self>) -> Div {
-        let mut grid = div().flex().flex_col().gap_1();
-        for row in 0..3u8 {
-            let mut line = div().flex().gap_1();
-            for col in 0..3u8 {
-                let cell = div().w(px(34.)).h(px(22.)).rounded_sm();
-                line = line.child(match Position::from_cell(row, col) {
-                    Some(pos) => {
-                        let active = hud.position == pos;
-                        cell.id(("pos", (row * 3 + col) as usize))
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if active { ACCENT() } else { BORDER() })
-                            .bg(if active { ACCENT() } else { BG() })
-                            .when(!active, |d| d.hover(|s| s.bg(ROW_HOVER())))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.edit_hud(cx, |h| h.position = pos)
-                            }))
-                            .into_any_element()
-                    }
-                    // The centre is not a MangoHud position: leave a hole.
-                    None => cell.into_any_element(),
-                });
-            }
-            grid = grid.child(line);
-        }
-        grid
     }
 
     fn orientation(&self, hud: &HudSettings, cx: &mut Context<Self>) -> Div {
@@ -444,17 +505,9 @@ impl Library {
             .flex()
             .flex_col()
             .gap_4()
+            .child(style_card_presets(self.presets(hud, cx)))
             .child(
                 widgets::section(self.t().position_section)
-                    .child(widgets::setting_row(
-                        t.screen_position,
-                        self.tr(
-                            "Which corner or edge of the screen.",
-                            "Ekranın hangi köşesi ya da kenarı.",
-                        ),
-                        self.position_grid(hud, cx),
-                    ))
-                    .child(widgets::divider())
                     .child(widgets::setting_row(
                         t.orientation,
                         self.tr(
@@ -1213,19 +1266,20 @@ impl Library {
             .flex()
             .flex_col()
             .gap_1()
-            .child(widgets::label(self.t().preview))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .w(px(384.))
-                    .h(px(216.))
-                    .p(px(6.))
-                    .rounded_md()
+                    .w(px(448.))
+                    .h(px(252.))
+                    .p(px(10.))
+                    .rounded(px(14.))
                     .overflow_hidden()
-                    .bg(rgb(0x2a3b4f))
-                    .border_1()
-                    .border_color(BORDER())
+                    .bg(gpui::linear_gradient(
+                        160.,
+                        gpui::linear_color_stop(rgb(0x3b2f5c), 0.),
+                        gpui::linear_color_stop(rgb(0x1d3b3a), 1.),
+                    ))
                     .map(|d| match row {
                         0 => d.justify_start(),
                         1 => d.justify_center(),
@@ -1239,6 +1293,11 @@ impl Library {
                     .child(hud_box),
             )
     }
+}
+
+/// The presets in a card of their own.
+fn style_card_presets(inner: Div) -> Div {
+    super::style::card().p(px(22.)).child(inner)
 }
 
 fn frametime_graph(scale: f32, horizontal: bool, color: u32) -> Div {
