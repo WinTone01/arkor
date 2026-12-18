@@ -1225,8 +1225,7 @@ impl Library {
                 Screen::Home => self.tr("Home", "Ana sayfa"),
                 Screen::Library => self.tr("Library", "Kütüphane"),
                 Screen::Stores => self.tr("Stores", "Mağazalar"),
-                Screen::Downloads => self.tr("Downloads", "İndirilenler"),
-                _ => self.tr("Settings", "Ayarlar"),
+                _ => self.tr("Downloads", "İndirilenler"),
             };
             let on = tab == screen;
             tabs = tabs.child(
@@ -2241,12 +2240,22 @@ impl Library {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_center()
+                    .overflow_hidden()
                     .p(px(w * 0.08))
-                    .text_size(px((w * 0.13).max(9.)))
+                    .text_size(px((w * 0.12).max(9.)))
+                    .line_height(px((w * 0.15).max(11.)))
                     .font_weight(FontWeight::BOLD)
                     .text_color(pal::on_accent())
-                    .child(label.to_string())
+                    .child(
+                        // A long name wraps (also at `-`, `_` and `.`) and stays on the tile.
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_center()
+                            .overflow_hidden()
+                            .line_clamp(4)
+                            .child(breakable(label)),
+                    )
                     .into_any_element(),
             },
             Art::Shop(shop, id) => self.shop_art(*shop, id, label, (w, h, radius), cx),
@@ -3931,6 +3940,18 @@ pub(super) fn clock() -> String {
     }
 }
 
+/// `name` with places to break a line after `-`, `_` and `.` (file names have no spaces).
+fn breakable(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 8);
+    for c in name.chars() {
+        out.push(c);
+        if matches!(c, '-' | '_' | '.') {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4266,8 +4287,6 @@ fn weekday(tr: bool) -> &'static str {
     };
     if tr { tr_ } else { en }
 }
-
-/// Where the updates begin among the downloads' rows (Arkor's own line).
 
 impl Library {
     /// How far A is held for `act` (0 when it is not).
@@ -5758,3 +5777,4 @@ impl Library {
         }
     }
 }
+

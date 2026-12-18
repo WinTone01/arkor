@@ -326,7 +326,7 @@ fn console_mode_screens() {
         assert_eq!(screen(cx), s);
     }
     cx.simulate_keystrokes("shift-tab");
-    assert_eq!(screen(cx), Screen::Settings);
+    assert_eq!(screen(cx), Screen::Downloads);
 
     // Search: with the on-screen keys and with real ones.
     cx.simulate_keystrokes("ctrl-f");

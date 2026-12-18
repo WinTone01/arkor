@@ -135,7 +135,11 @@ pub(crate) fn find_with(
     let mut managed: Vec<&Managed> = state
         .managed
         .get(&manifest.id)
-        .map(|v| v.iter().filter(|m| m.program.exists()).collect())
+        .map(|v| {
+            v.iter()
+                .filter(|m| m.program.exists() && !super::install::lost_unpacked(&m.program))
+                .collect()
+        })
         .unwrap_or_default();
     managed.sort_by(|a, b| compare_versions(&b.version, &a.version));
     for m in managed {

@@ -162,6 +162,13 @@ pub fn command(
             emulator: m.name.clone(),
         });
     }
+    // Eden loads a game's update and DLC files from its folder once it knows the folder.
+    if m.id == "eden" {
+        let folder = if game.is_dir() { game } else { game.parent().unwrap_or(game) };
+        if let Err(e) = super::eden::add_content_dir(&super::eden::config_file(), folder) {
+            eprintln!("arkor: Eden won't see this game's updates and DLC: {e:#}");
+        }
+    }
     let values = option_values(&m, settings);
     build(&Input {
         manifest: &m,

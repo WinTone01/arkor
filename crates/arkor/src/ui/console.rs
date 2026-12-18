@@ -97,12 +97,12 @@ pub(super) enum Screen {
 }
 
 impl Screen {
-    pub(super) const TABS: [Screen; 5] = [
+    /// The sections in the top bar. Settings opens from the gear beside the search.
+    pub(super) const TABS: [Screen; 4] = [
         Screen::Home,
         Screen::Library,
         Screen::Stores,
         Screen::Downloads,
-        Screen::Settings,
     ];
 }
 
@@ -2704,6 +2704,11 @@ impl Library {
             },
             None => vec![Screen::Home],
         };
+        // Settings is no section of its own (the gear opens it): it sits on the home screen.
+        let mut stack = stack;
+        if stack.first() == Some(&Screen::Settings) {
+            stack.insert(0, Screen::Home);
+        }
         self.console.stack = stack;
     }
 

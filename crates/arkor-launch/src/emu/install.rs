@@ -317,7 +317,7 @@ pub fn installed_version(id: &str) -> Option<String> {
         .managed
         .get(id)?
         .iter()
-        .filter(|v| v.program.exists())
+        .filter(|v| v.program.exists() && !lost_unpacked(&v.program))
         .collect();
     versions.sort_by(|a, b| compare_versions(&b.version, &a.version));
     versions.first().map(|v| v.version.clone())
@@ -493,7 +493,7 @@ pub fn installed_versions(id: &str) -> Vec<String> {
         .get(id)
         .map(|l| {
             l.iter()
-                .filter(|m| m.program.exists())
+                .filter(|m| m.program.exists() && !lost_unpacked(&m.program))
                 .map(|m| m.version.clone())
                 .collect()
         })
@@ -700,7 +700,10 @@ fn unpack_appimage(appimage: &Path) -> anyhow::Result<()> {
         .stderr(std::process::Stdio::piped())
         .output()
         .context("starting the AppImage")?;
-    let root = work.join("squashfs-root");
+    // Some AppImages (uruntime ones, such as Eden's) unpack into `AppDir` and leave
+    // `squashfs-root` as a link to it: the folder itself is what is kept.
+    let root = std::fs::canonicalize(work.join("squashfs-root"))
+        .unwrap_or_else(|_| work.join("squashfs-root"));
     if !out.status.success() || !root.join("AppRun").exists() {
         let _ = std::fs::remove_dir_all(&work);
         bail!(
@@ -718,6 +721,17 @@ fn unpack_appimage(appimage: &Path) -> anyhow::Result<()> {
     std::fs::write(appimage, script)?;
     std::fs::set_permissions(appimage, std::fs::Permissions::from_mode(0o755))?;
     Ok(())
+}
+
+/// Whether `program` is Arkor's starting script for an AppImage whose unpacked folder is
+/// gone (it cannot start; installing again repairs it).
+pub fn lost_unpacked(program: &Path) -> bool {
+    let Some(name) = program.file_name() else {
+        return false;
+    };
+    let unpacked = program.with_file_name(format!("{}.unpacked", name.to_string_lossy()));
+    std::fs::read(program).is_ok_and(|b| b.windows(MARK.len()).any(|w| w == MARK))
+        && !unpacked.join("AppRun").exists()
 }
 
 /// Emulators Arkor downloaded that have a newer build: (id, installed, latest). Blocking
@@ -836,5 +850,31 @@ mod tests {
             std::fs::read_to_string(&broken).unwrap(),
             "#!/bin/sh\nexit 1\n"
         );
+    }
+
+    /// uruntime AppImages (Eden's) unpack into `AppDir` with `squashfs-root` a link to
+    /// it; the folder is kept, not the link. A script whose folder is gone is not
+    /// counted as installed.
+    #[test]
+    fn appimages_unpacking_into_a_linked_folder_keep_the_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = super::super::test_root("appimage-linked");
+        let app = dir.join("Eden-Linux.AppImage");
+        std::fs::write(
+            &app,
+            "#!/bin/sh\nif [ \"$1\" = --appimage-extract ]; then mkdir -p AppDir; printf '#!/bin/sh\\necho started\\n' > AppDir/AppRun; chmod +x AppDir/AppRun; ln -s ./AppDir squashfs-root; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        unpack_appimages(&dir, 0);
+        let unpacked = dir.join("Eden-Linux.AppImage.unpacked");
+        assert!(!unpacked.is_symlink());
+        assert!(unpacked.join("AppRun").exists());
+        assert!(!lost_unpacked(&app));
+        let out = std::process::Command::new(&app).output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("started"));
+
+        std::fs::remove_dir_all(&unpacked).unwrap();
+        assert!(lost_unpacked(&app));
     }
 }

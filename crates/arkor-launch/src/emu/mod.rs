@@ -21,6 +21,7 @@ pub mod art;
 pub mod bios;
 pub mod custom;
 pub mod discovery;
+pub mod eden;
 pub mod games;
 pub mod host;
 pub mod install;

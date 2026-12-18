@@ -69,6 +69,9 @@ fn state_of(lib: &Library, m: &emu::EngineManifest) -> String {
                 None => from.to_string(),
             }
         }
+        None if arkor_launch::downloads::pending(&format!("emu:{}", m.id)) => lib
+            .tr("downloading…", "indiriliyor…")
+            .into(),
         None => match install::way(m) {
             install::Way::Download => lib
                 .tr(
@@ -936,7 +939,25 @@ impl Library {
                         .on_click(cx.listener(move |this, _, _, cx| this.emu_open(&id, cx))),
                 );
             }
-            if !installed && install::can_get(m) {
+            let key = format!("emu:{}", m.id);
+            if !installed && arkor_launch::downloads::pending(&key) {
+                // Installing: the button says so and does nothing until it is done.
+                let done = arkor_launch::progress::list()
+                    .into_iter()
+                    .find(|e| e.key == key)
+                    .and_then(|e| Some((e.done * 100).checked_div(e.total?)?.min(100)));
+                let label = match done {
+                    Some(p) if self.tr("en", "tr") == "tr" => format!("İndiriliyor… %{p}"),
+                    Some(p) => format!("Downloading… {p}%"),
+                    None => self.tr("Downloading…", "İndiriliyor…").to_string(),
+                };
+                actions = actions.child(
+                    style::button(("emu-getting", ix), label, false)
+                        .cursor_default()
+                        .opacity(0.8)
+                        .child(style::icon("loader-circle", 13., pal::muted())),
+                );
+            } else if !installed && install::can_get(m) {
                 let id = id.clone();
                 actions = actions.child(
                     style::button(("emu-get", ix), self.tr("Install", "Kur"), true)

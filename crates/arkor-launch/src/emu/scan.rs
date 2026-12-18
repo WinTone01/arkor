@@ -38,6 +38,10 @@ pub struct RomEntry {
     /// The discs of a multi-disc game, in order (empty otherwise).
     #[serde(default)]
     pub discs: Vec<PathBuf>,
+    /// A Switch game's update and DLC files found beside it, which are not games of
+    /// their own (the emulator loads them for the game).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<PathBuf>,
     /// Bytes on disk (all discs).
     #[serde(default)]
     pub size: u64,
@@ -52,8 +56,8 @@ pub struct RomEntry {
 /// looked at again, so a newer Arkor recognises what an older one didn't
 /// (1: disc images by their marker files; 2: Dreamcast, PS Vita and Switch,
 /// and the tracks a `.gdi` lists; 3: DOOM's WADs aren't Wii games; 4: DOOM
-/// standalone IWADs).
-pub const DETECTION_RULES: u32 = 4;
+/// standalone IWADs; 5: Switch updates and DLC belong to their game).
+pub const DETECTION_RULES: u32 = 5;
 
 /// What a file was detected as last time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +189,7 @@ fn scan_dir(
                         tags: name.tags,
                         path: path.clone(),
                         discs: Vec::new(),
+                        extras: Vec::new(),
                         size: *size,
                         stem,
                         root: root.to_path_buf(),
@@ -293,6 +298,37 @@ fn scan_files(
         });
     }
 
+    // A Switch update or DLC goes with its game, by the title id in its name.
+    let mut extras: BTreeMap<u64, Vec<Candidate>> = BTreeMap::new();
+    let bases: HashSet<u64> = candidates
+        .iter()
+        .filter(|c| c.system.id == "switch")
+        .filter_map(|c| switch_title_id(&c.path))
+        .filter(|id| id & 0xFFF == 0)
+        .collect();
+    candidates.retain_mut(|c| {
+        if c.system.id != "switch" {
+            return true;
+        }
+        let Some(id) = switch_title_id(&c.path) else {
+            return true;
+        };
+        let Some(base) = switch_base_of(id) else {
+            return true;
+        };
+        if bases.contains(&base) {
+            extras.entry(base).or_default().push(Candidate {
+                system: c.system,
+                path: std::mem::take(&mut c.path),
+                size: c.size,
+                name: c.name.clone(),
+                stem: String::new(),
+            });
+        }
+        // Without its game in the folder, an update or DLC is nothing to play.
+        false
+    });
+
     // Group the discs of one game.
     let mut groups: BTreeMap<(String, String), Vec<Candidate>> = BTreeMap::new();
     for c in candidates {
@@ -319,6 +355,12 @@ fn scan_files(
         } else {
             (first.path.clone(), Vec::new())
         };
+        let mut extra: Vec<Candidate> = (system.id == "switch")
+            .then(|| switch_title_id(&first.path))
+            .flatten()
+            .and_then(|id| extras.remove(&id))
+            .unwrap_or_default();
+        extra.sort_by(|a, b| a.path.cmp(&b.path));
         out.entries.push(RomEntry {
             app_name,
             system: system.id.clone(),
@@ -326,10 +368,33 @@ fn scan_files(
             tags: first.name.tags.clone(),
             path,
             discs: disc_paths,
-            size: discs.iter().map(|c| c.size).sum(),
+            size: discs.iter().chain(&extra).map(|c| c.size).sum(),
+            extras: extra.into_iter().map(|c| c.path).collect(),
             stem: first.stem.clone(),
             root: root.to_path_buf(),
         });
+    }
+}
+
+/// The Switch title id in a file's name (`Game [01007EF00011E000][v0].nsp`).
+pub fn switch_title_id(path: &Path) -> Option<u64> {
+    let name = path.file_name()?.to_str()?;
+    name.split('[').skip(1).find_map(|part| {
+        let id = part.split(']').next()?;
+        (id.len() == 16 && id.starts_with("01") && id.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| u64::from_str_radix(id, 16).ok())
+            .flatten()
+    })
+}
+
+/// The game an update or DLC title id belongs to; `None` for a game's own id.
+/// Updates are the game's id with `800` at the end; DLC count up from the next
+/// thousand (`…E000` → update `…E800`, DLC `…F001`, `…F002`).
+pub fn switch_base_of(id: u64) -> Option<u64> {
+    match id & 0xFFF {
+        0 => None,
+        0x800 => Some(id & !0xFFF),
+        _ => Some((id & !0xFFF).checked_sub(0x1000)?),
     }
 }
 
@@ -441,6 +506,7 @@ fn folder_games(
             tags: name.tags,
             path,
             discs: Vec::new(),
+            extras: Vec::new(),
             size,
             stem,
             root: root.to_path_buf(),
@@ -503,6 +569,7 @@ fn folder_game(system: &System, folder: &Path, top: &Path, root: &Path) -> Optio
         tags: name.tags,
         path,
         discs: Vec::new(),
+        extras: Vec::new(),
         size: 0,
         stem,
         root: root.to_path_buf(),
@@ -686,6 +753,45 @@ mod tests {
             ]
         );
         assert_eq!(found.unrecognized, 0);
+    }
+
+    /// A Switch game's update and DLC files (named the way dumps are) go with the
+    /// game instead of being games of their own.
+    #[test]
+    fn switch_updates_and_dlc_belong_to_their_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let roms = dir.path().join("roms");
+        let botw = "The Legend of Zelda Breath of the Wild";
+        let files = [
+            format!("{botw} [01007EF00011E000][v0].nsp"),
+            format!("{botw} [01007EF00011E800][v786432].nsp"),
+            format!("{botw} [DLC Pack 1 The Master Trials] [01007EF00011F001][v196608].nsp"),
+            format!("{botw} [DLC Pack 2 The Champions Ballad] [01007EF00011F002][v196608].nsp"),
+            // An update whose game is not here.
+            "Lonely [0100000000020800][v65536].nsp".to_string(),
+        ];
+        for f in &files {
+            touch(&roms.join(f), b"xx");
+        }
+        let found = scan(
+            std::slice::from_ref(&roms),
+            &ScanCache::new(),
+            &dir.path().join("playlists"),
+            &|_| {},
+        );
+        assert_eq!(found.entries.len(), 1, "{:?}", found.entries);
+        let game = &found.entries[0];
+        assert_eq!(game.title, botw);
+        assert_eq!(game.path.file_name().unwrap().to_string_lossy(), files[0]);
+        let extras: Vec<String> = game
+            .extras
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(extras, files[1..4]);
+        assert_eq!(game.size, 8);
+        assert_eq!(switch_base_of(0x01007EF00011F002), Some(0x01007EF00011E000));
+        assert_eq!(switch_base_of(0x01007EF00011E000), None);
     }
 
     #[test]
