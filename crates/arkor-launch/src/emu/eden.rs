@@ -15,6 +15,35 @@ pub fn config_file() -> PathBuf {
         .join("qt-config.ini")
 }
 
+/// The game folders the user added in Eden (its own NAND and SD card left out).
+pub fn game_dirs(ini: &Path) -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(ini).unwrap_or_default();
+    let mut in_ui = false;
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_ui = line == SECTION;
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("Paths\\gamedirs\\").filter(|_| in_ui) else {
+            continue;
+        };
+        let Some((key, value)) = rest.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        if key.ends_with("\\path")
+            && !key.contains("\\default")
+            && value.starts_with('/')
+            && !out.iter().any(|p: &PathBuf| p == Path::new(value))
+        {
+            out.push(PathBuf::from(value));
+        }
+    }
+    out
+}
+
 /// Adds `dir` to the external content folders in Eden's settings file `ini` (created if
 /// there is none). True when it was added; false when it was there already.
 pub fn add_content_dir(ini: &Path, dir: &Path) -> anyhow::Result<bool> {
@@ -83,6 +112,19 @@ fn with_content_dir(text: &str, dir: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_game_folders_added_in_eden() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("qt-config.ini");
+        std::fs::write(
+            &ini,
+            "[UI]\nPaths\\gamedirs\\size=2\nPaths\\gamedirs\\1\\path=SDMC\nPaths\\gamedirs\\1\\deep_scan=false\n[Core]\nx=1\n[UI]\nPaths\\gamedirs\\2\\path=/home/me/Downloads/Zelda\nPaths\\gamedirs\\2\\expanded\\default=true\n",
+        )
+        .unwrap();
+        assert_eq!(game_dirs(&ini), [PathBuf::from("/home/me/Downloads/Zelda")]);
+        assert!(game_dirs(&dir.path().join("none.ini")).is_empty());
+    }
 
     #[test]
     fn adds_the_folder_once_to_eden_settings() {

@@ -52,6 +52,98 @@ pub fn find_in(roots: &[PathBuf]) -> Vec<Found> {
         .collect()
 }
 
+/// The game folders added in Switch emulators themselves (Eden's game list, Ryujinx's
+/// game folders), each with the emulator's name.
+pub fn emulator_folders() -> Vec<(&'static str, PathBuf)> {
+    let mut out: Vec<(&'static str, PathBuf)> = super::eden::game_dirs(&super::eden::config_file())
+        .into_iter()
+        .map(|d| ("Eden", d))
+        .collect();
+    let home = ::dirs::home_dir().unwrap_or_default();
+    let config = ::dirs::config_dir().unwrap_or_default();
+    for file in [
+        config.join("Ryujinx/Config.json"),
+        home.join(".var/app/io.github.ryubing.Ryujinx/config/Ryujinx/Config.json"),
+        home.join(".var/app/org.ryujinx.Ryujinx/config/Ryujinx/Config.json"),
+    ] {
+        out.extend(ryujinx_game_dirs(&file).into_iter().map(|d| ("Ryujinx", d)));
+    }
+    let mut seen = Vec::new();
+    out.retain(|(_, d)| d.is_dir() && !seen.contains(d) && {
+        seen.push(d.clone());
+        true
+    });
+    out
+}
+
+/// The `game_dirs` of a Ryujinx `Config.json`.
+fn ryujinx_game_dirs(file: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    json.get("game_dirs")
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// The Switch games in the folders added in Switch emulators, as found games to add
+/// (with "Find games"). Blocking: reads those folders.
+pub fn from_emulators() -> Vec<arkor_stores::Detected> {
+    let folders = emulator_folders();
+    if folders.is_empty() {
+        return Vec::new();
+    }
+    let roots: Vec<PathBuf> = folders.iter().map(|(_, d)| d.clone()).collect();
+    let scanned = scan::scan(
+        &roots,
+        &scan::ScanCache::new(),
+        &super::dirs::playlists(),
+        &|_| {},
+    );
+    // Games already in the library (added from a ROM folder, say) are not offered again.
+    let have: Vec<PathBuf> = Library::load()
+        .map(|l| l.games.iter().map(|g| g.exe.clone()).collect())
+        .unwrap_or_default();
+    scanned
+        .entries
+        .into_iter()
+        .filter(|e| e.system == "switch" && !have.contains(&e.path))
+        .map(|e| {
+            let by = folders
+                .iter()
+                .find(|(_, d)| e.path.starts_with(d))
+                .map_or("Eden", |(n, _)| *n);
+            let id = arkor_core::GameId::new(
+                arkor_core::Store::Local,
+                format!("{}:{}", by.to_lowercase(), e.path.display()),
+            );
+            let mut new = new_game(&e.system, &e.title, &e.path);
+            new.origin = Some(id.to_string());
+            // It plays with the emulator it was added in.
+            new.kind = GameKind::Emulated {
+                system: e.system.clone(),
+                emulator: Some(by.to_lowercase()),
+            };
+            arkor_stores::Detected {
+                game: arkor_core::Game {
+                    id,
+                    name: e.title,
+                    install_dir: e.path.parent().map(Path::to_path_buf),
+                    size_on_disk: Some(e.size),
+                },
+                new: Ok(new),
+            }
+        })
+        .collect()
+}
+
 /// ROM folders that are already there (EmuDeck's, RetroDECK's, a `ROMs` folder in the home
 /// folder or at the top of a disk). Blocking (quick: a few folders).
 pub fn suggested_folders() -> Vec<rom_sources::RomSource> {
@@ -133,6 +225,19 @@ pub fn system_of(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_ryujinx_game_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("Config.json");
+        std::fs::write(&file, r#"{"version": 60, "game_dirs": ["/games/switch", "/more"]}"#)
+            .unwrap();
+        assert_eq!(
+            ryujinx_game_dirs(&file),
+            [PathBuf::from("/games/switch"), PathBuf::from("/more")]
+        );
+        assert!(ryujinx_game_dirs(&dir.path().join("none.json")).is_empty());
+    }
 
     #[test]
     fn finds_games_of_every_system() {

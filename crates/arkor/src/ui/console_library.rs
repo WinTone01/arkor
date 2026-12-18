@@ -141,7 +141,7 @@ impl Library {
         self.emu_look(cx);
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let (found, _) = bg.spawn(async { arkor_stores::detect() }).await;
+            let (found, _) = bg.spawn(async { super::add_game::detect_all() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.console.lib.looking = false;
                 this.console.lib.found = Some(found);
@@ -303,7 +303,12 @@ impl Library {
                 Some("rockstar") => "Rockstar",
                 _ => "",
             },
-            _ => "",
+            // A Switch game added in an emulator (`eden:<file>`).
+            Store::Local => match id.id.split(':').next() {
+                Some("eden") => "Eden · Nintendo Switch",
+                Some("ryujinx") => "Ryujinx · Nintendo Switch",
+                _ => "",
+            },
         }
         .to_string()
     }

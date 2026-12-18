@@ -157,7 +157,7 @@ impl Library {
         cx.notify();
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let (found, errors) = bg.spawn(async move { arkor_stores::detect() }).await;
+            let (found, errors) = bg.spawn(async move { detect_all() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.add.detecting = false;
                 this.add.detected = Some(found);
@@ -413,6 +413,9 @@ impl Library {
             found_count += 1;
             let source = match d.game.id.store {
                 arkor_core::Store::Client => self.store_name(&d.game.id),
+                arkor_core::Store::Local if !self.store_name(&d.game.id).is_empty() => {
+                    self.store_name(&d.game.id)
+                }
                 _ => format!("{} · {}", d.game.id.store.as_str(), d.game.id.id),
             };
             let art = (d.game.id.store == arkor_core::Store::Steam)
@@ -775,8 +778,8 @@ impl Library {
                 .into()
         } else {
             self.tr(
-                "Find the installed games by themselves: Steam, Heroic, Lutris and more.",
-                "Kurulu oyunları otomatik bul: Steam, Heroic, Lutris ve diğerleri.",
+                "Find the installed games by themselves: Steam, Heroic, Lutris, Eden and more.",
+                "Kurulu oyunları otomatik bul: Steam, Heroic, Lutris, Eden ve diğerleri.",
             )
             .into()
         };
@@ -842,4 +845,12 @@ impl Library {
             .child(top)
             .child(self.hub_grid_max(cards, 2))
     }
+}
+
+/// Games installed in other launchers, and the Switch games added in Switch emulators
+/// (Eden, Ryujinx). Blocking.
+pub(super) fn detect_all() -> (Vec<Detected>, Vec<anyhow::Error>) {
+    let (mut found, errors) = arkor_stores::detect();
+    found.extend(arkor_launch::emu::games::from_emulators());
+    (found, errors)
 }
