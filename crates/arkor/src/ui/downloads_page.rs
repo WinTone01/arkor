@@ -854,8 +854,8 @@ impl Library {
             style::note(
                 self.tr("No Proton build yet", "Henüz Proton derlemesi yok"),
                 self.tr(
-                    "Compatibility versions downloads one; Arkor also gets one by itself the first time a game needs it.",
-                    "Uyumluluk sürümleri'nden indirilebilir; bir oyun ilk kez gerektiğinde Arkor kendisi de indirir.",
+                    "Proton versions downloads one; Arkor also gets one by itself the first time a game needs it.",
+                    "Proton sürümleri sayfasından indirilebilir; bir oyun ilk kez gerektiğinde Arkor kendisi de indirir.",
                 ),
             )
         } else {
