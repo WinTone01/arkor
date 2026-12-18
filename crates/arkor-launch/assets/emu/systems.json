@@ -985,6 +985,14 @@
         "switch",
         "nintendo switch"
       ],
+      "bios": {
+        "rule": "all",
+        "files": [
+          {
+            "name": "prod.keys"
+          }
+        ]
+      },
       "engines": [
         "ryujinx",
         "eden"

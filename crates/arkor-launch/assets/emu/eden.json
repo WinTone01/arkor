@@ -47,6 +47,9 @@
       "default": true
     }
   ],
+  "biosDir": {
+    "linux": "{xdg_data}/eden/keys"
+  },
   "exitHotkey": "Ctrl+Q",
   "experimental": true
 }

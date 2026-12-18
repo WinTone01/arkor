@@ -44,6 +44,15 @@ pub struct BiosMissing {
 
 impl std::fmt::Display for BiosMissing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.system == "switch" {
+            return write!(
+                f,
+                "{} games need the keys of your own console: put {} in {}",
+                self.name,
+                self.files.join(" and "),
+                self.folder.display()
+            );
+        }
         write!(
             f,
             "{} games need a startup file from your console (BIOS): put {} in {}",
@@ -137,7 +146,9 @@ pub fn command(
     } else {
         BiosIndex::default()
     };
-    if bios::status(sys, &index).state == bios::SystemState::Missing {
+    if bios::status(sys, &index).state == bios::SystemState::Missing
+        && !bios_in_engine_folder(&m, installation, sys)
+    {
         return Err(BiosMissing {
             system: sys.id.clone(),
             name: sys.name.clone(),
@@ -400,6 +411,54 @@ fn flag(values: &BTreeMap<String, Value>, id: &str) -> bool {
     values.get(id).and_then(Value::as_bool).unwrap_or(false)
 }
 
+
+/// The folder `manifest` reads BIOS files from, for this installation; `None` when Arkor
+/// links none there.
+pub(crate) fn engine_bios_dir(manifest: &EngineManifest, installation: &Installation) -> Option<PathBuf> {
+    let template = manifest.bios_dir.linux.as_ref()?;
+    if installation.origin != Origin::Managed && template.contains("{engine_dir}") {
+        return None;
+    }
+    let vars = Vars {
+        rom: String::new(),
+        rom_dir: String::new(),
+        rom_dir_name: String::new(),
+        home: ::dirs::home_dir().unwrap_or_default().display().to_string(),
+        engine_home: super::dirs::home(&manifest.id).display().to_string(),
+        engine_dir: installation
+            .dir
+            .clone()
+            .or_else(|| installation.program.parent().map(Path::to_path_buf))
+            .unwrap_or_default()
+            .display()
+            .to_string(),
+        xdg_data: ::dirs::data_dir().unwrap_or_default().display().to_string(),
+    };
+    let dir = PathBuf::from(vars.expand(template));
+    (!dir.as_os_str().is_empty()).then_some(dir)
+}
+
+/// Whether the BIOS files Arkor's folder lacks are where the emulator reads them already
+/// (the user put them there). An emulator Arkor links nothing for (no BIOS folder, not
+/// RetroArch) is not held back: it has its own place for them.
+fn bios_in_engine_folder(
+    manifest: &EngineManifest,
+    installation: &Installation,
+    system: &systems::System,
+) -> bool {
+    if manifest.kind == EngineKind::Retroarch {
+        return false;
+    }
+    let Some(dir) = engine_bios_dir(manifest, installation) else {
+        return true;
+    };
+    let here = |f: &systems::BiosFile| dir.join(&f.name).exists();
+    match system.bios.rule {
+        systems::BiosRule::AnyOf => system.bios.files.iter().any(here),
+        _ => system.bios.files.iter().all(here),
+    }
+}
+
 pub(crate) struct Vars {
     pub rom: String,
     pub rom_dir: String,
@@ -458,6 +517,34 @@ fn expand_args(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Switch games need the console's keys. Eden is given them from the BIOS folder;
+    /// Ryujinx, which Arkor gives none, keeps its own and is not held back.
+    #[test]
+    fn switch_keys_are_needed_where_arkor_can_give_them() {
+        let switch = systems::get("switch").unwrap();
+        assert_eq!(
+            bios::status(switch, &BiosIndex::default()).state,
+            bios::SystemState::Missing
+        );
+        let ryujinx = super::super::engine("ryujinx").unwrap();
+        let program = Path::new("/usr/bin/Ryujinx");
+        assert!(bios_in_engine_folder(
+            &ryujinx,
+            &installation("ryujinx", Origin::System, program),
+            switch
+        ));
+        let eden = super::super::engine("eden").unwrap();
+        let dir = engine_bios_dir(&eden, &installation("eden", Origin::System, program)).unwrap();
+        assert!(dir.ends_with("eden/keys"), "{}", dir.display());
+        let missing = BiosMissing {
+            system: "switch".into(),
+            name: switch.name.clone(),
+            files: vec!["prod.keys".into()],
+            folder: "/bios".into(),
+        };
+        assert!(missing.to_string().contains("keys of your own console"));
+    }
 
     fn installation(engine: &str, origin: Origin, program: &Path) -> Installation {
         Installation {

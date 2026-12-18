@@ -49,6 +49,19 @@ pub fn command(id: &str, settings: &Emulators) -> anyhow::Result<Command> {
             super::retroarch::cores_dir(),
         ]);
     }
+    // The BIOS files (and Switch keys) of its systems go where it reads them, as they do
+    // when a game starts: an emulator opened to be set up asks for them otherwise.
+    if let Some(dir) = super::launch::engine_bios_dir(&m, installation) {
+        let root = super::bios_dir(settings);
+        if root.is_dir() {
+            let index = super::bios::scan(&root, &super::bios::cached_index()).unwrap_or_default();
+            for system in m.systems.iter().filter_map(|s| super::systems::get(s)) {
+                if let Err(e) = super::bios::link_into(system, &index, &dir) {
+                    eprintln!("arkor: {e:#}");
+                }
+            }
+        }
+    }
     let argv = match installation.origin {
         Origin::Flatpak => {
             let app = installation

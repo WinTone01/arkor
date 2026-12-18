@@ -669,6 +669,12 @@ impl Library {
                         "Bir BIOS var ama Arkor tanımıyor; çalışmayabilir",
                     )
                     .into(),
+                emu::bios::SystemState::Missing if sys.id == "switch" => self
+                    .tr(
+                        "Needs the keys of your own Switch: put prod.keys in the BIOS folder and Arkor gives them to Eden (keys already in Eden's own keys folder work too)",
+                        "Kendi Switch'inin anahtarları gerekli: prod.keys dosyasını BIOS klasörüne koy, Arkor Eden'e verir (Eden'in kendi keys klasöründe olanlar da çalışır)",
+                    )
+                    .into(),
                 emu::bios::SystemState::Missing => format!(
                     "{} {}",
                     self.tr(
