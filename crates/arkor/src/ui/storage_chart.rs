@@ -95,6 +95,26 @@ fn children(dir: &Path) -> Vec<(String, u64)> {
         .collect()
 }
 
+/// A downloaded thing's own name, from its folder's.
+fn shown_name(folder: String) -> String {
+    match folder.as_str() {
+        "be" => "BattlEye".into(),
+        "eac" => "EasyAntiCheat".into(),
+        "optiscaler" => "OptiScaler".into(),
+        "reshade" => "ReShade".into(),
+        "vksumi" => "vkSumi".into(),
+        "vknemu" => "vkNemu".into(),
+        "mako" => "MAKO".into(),
+        "anr" => "ANR FG".into(),
+        "streamline" => "Streamline SDK".into(),
+        "dlss-enabler" => "DLSS Enabler".into(),
+        id => match arkor_launch::emu::engines().iter().find(|m| m.id == id) {
+            Some(m) => m.name.clone(),
+            None => folder,
+        },
+    }
+}
+
 /// Measures Arkor's files (blocking: run it in the background).
 pub(super) fn measure(prefixes: PathBuf) -> Parts {
     let data = dirs::data_dir().unwrap_or_default().join("arkor");
@@ -151,7 +171,13 @@ pub(super) fn measure(prefixes: PathBuf) -> Parts {
             }
             put(part, items);
         } else {
-            put(part, children(&path));
+            // Their folders; the notes Arkor keeps beside them are nothing to list.
+            let items = children(&path)
+                .into_iter()
+                .filter(|(n, _)| path.join(n).is_dir())
+                .map(|(n, b)| (shown_name(n), b))
+                .collect();
+            put(part, items);
         }
     }
     // Everything else Arkor keeps: covers, game info, store lists, logs …

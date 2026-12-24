@@ -42,9 +42,12 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let data = bg
                 .spawn(async move {
+                    let games = storage::game_sizes();
+                    // The disks the games are on, too.
+                    paths.extend(games.iter().map(|(_, dir, _)| dir.clone()));
                     (
                         storage::disks(&paths),
-                        storage::game_sizes(),
+                        games,
                         storage::leftovers(),
                         super::storage_chart::measure(prefixes),
                     )
@@ -66,11 +69,7 @@ impl Library {
         }
         let (disks, _, _, _) = self.storage.data.as_ref()?;
         let games = self.global.games_dir();
-        let disk = disks
-            .iter()
-            .filter(|d| games.starts_with(&d.mount))
-            .max_by_key(|d| d.mount.as_os_str().len())
-            .or(disks.first())?;
+        let disk = storage::disk_of(disks, &games).or(disks.first())?;
         Some(storage::human(disk.free))
     }
 
@@ -85,22 +84,19 @@ impl Library {
         };
         // The games' disk on top, as a bar of games and other files.
         let games_dir = self.global.games_dir();
-        let main = disks
-            .iter()
-            .filter(|d| games_dir.starts_with(&d.mount))
-            .max_by_key(|d| d.mount.as_os_str().len())
-            .or(disks.first())
-            .cloned();
+        let main = storage::disk_of(&disks, &games_dir).or(disks.first()).cloned();
+        let games_on = |d: &Disk| -> u64 {
+            games
+                .iter()
+                .filter(|(_, dir, _)| storage::disk_of(&disks, dir) == Some(d))
+                .map(|(_, _, b)| *b)
+                .sum()
+        };
         let line = pal::glass_spec().border;
         let mut card = style::card().flex().flex_col().px(px(24.)).py(px(20.)).gap(px(14.));
         if let Some(d) = &main {
             let used = d.size.saturating_sub(d.free);
-            let on_disk: u64 = games
-                .iter()
-                .filter(|(_, dir, _)| dir.starts_with(&d.mount))
-                .map(|(_, _, b)| *b)
-                .sum::<u64>()
-                .min(used);
+            let on_disk = games_on(d).min(used);
             let other = used - on_disk;
             let total = d.size.max(1) as f32;
             let tr = self.global.language == arkor_core::Language::Tr;
@@ -172,7 +168,9 @@ impl Library {
             card = card.child(div().border_t_1().border_color(line).child(style::row(
                 d.mount.display().to_string(),
                 format!(
-                    "{} {}  /  {}",
+                    "{} {}  ·  {} {}  /  {}",
+                    self.tr("Games", "Oyunlar"),
+                    storage::human(games_on(d)),
                     storage::human(d.free),
                     self.tr("free", "boş"),
                     storage::human(d.size)

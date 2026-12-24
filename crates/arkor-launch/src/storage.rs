@@ -45,6 +45,14 @@ pub fn disks(paths: &[PathBuf]) -> Vec<Disk> {
     out
 }
 
+/// The disk `path` is on: of the mounts it lies under, the nearest.
+pub fn disk_of<'a>(disks: &'a [Disk], path: &Path) -> Option<&'a Disk> {
+    disks
+        .iter()
+        .filter(|d| path.starts_with(&d.mount))
+        .max_by_key(|d| d.mount.components().count())
+}
+
 /// Bytes under `path` (links not followed).
 pub fn size_of(path: &Path) -> u64 {
     size_without(path, &[])
@@ -363,6 +371,20 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, vec![0u8; size]).unwrap();
         path
+    }
+
+    #[test]
+    fn a_path_is_on_the_nearest_mount() {
+        let disk = |m: &str| Disk {
+            mount: m.into(),
+            size: 1,
+            free: 1,
+        };
+        let disks = [disk("/"), disk("/home"), disk("/run/media/me/Games")];
+        let of = |p: &str| disk_of(&disks, Path::new(p)).unwrap().mount.clone();
+        assert_eq!(of("/run/media/me/Games/Owl"), Path::new("/run/media/me/Games"));
+        assert_eq!(of("/home/me/Games"), Path::new("/home"));
+        assert_eq!(of("/opt/x"), Path::new("/"));
     }
 
     #[test]
