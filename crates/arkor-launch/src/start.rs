@@ -128,7 +128,7 @@ fn through_client(
 
 /// Runs a store's client and waits for the game it starts: legendary ends as soon as the
 /// game runs, which would look like the game had ended.
-fn wait_for_game(client: &mut std::process::Command) -> anyhow::Result<i32> {
+pub(crate) fn wait_for_game(client: &mut std::process::Command) -> anyhow::Result<i32> {
     // What the client leaves behind becomes a child of this process.
     // SAFETY: plain syscall.
     unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) };
@@ -531,7 +531,7 @@ pub fn kill_prefix(id: &GameId) -> anyhow::Result<()> {
 
 /// Picks a Proton build: an installed one if any (system packages first, e.g. CachyOS's
 /// proton-cachyos), otherwise `GE-Proton`, which umu downloads and keeps up to date.
-fn default_proton() -> String {
+pub(crate) fn default_proton() -> String {
     let candidates: Vec<PathBuf> = crate::tools::installed_protons()
         .into_iter()
         .map(|(_, p)| p)

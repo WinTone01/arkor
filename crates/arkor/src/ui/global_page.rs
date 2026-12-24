@@ -636,6 +636,7 @@ impl Library {
                 }),
             )
             .into_any_element(),
+            self.steam_free_row(cx),
             style::row(
                 "RetroAchievements",
                 self.tr("Achievements for old console games.", "Eski konsol oyunları için başarımlar."),

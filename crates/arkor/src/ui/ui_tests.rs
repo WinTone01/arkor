@@ -2568,3 +2568,31 @@ fn a_game_is_chosen_from_its_new_prefix() {
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |l, _| l.game_ui.feature), Some("saves"));
 }
+
+#[test]
+fn steam_without_its_client_says_what_it_risks_first() {
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _home = scratch_home();
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+        shell::bind_keys(cx);
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.open(Some("settings#integrations"));
+        lib
+    });
+    cx.run_until_parked();
+    // Off, and nobody signed in, until asked for.
+    assert!(!view.read_with(cx, |l, _| l.global.steam_free));
+    assert_eq!(view.update(cx, |l, _| l.steam_free_account()), None);
+    view.update(cx, |l, cx| {
+        l.steam_free_show_code();
+        cx.notify();
+    });
+    cx.run_until_parked();
+}

@@ -63,6 +63,7 @@ mod sounds;
 mod splash;
 mod stats_page;
 mod steam_card;
+mod steam_free;
 mod storage;
 mod storage_chart;
 mod style;
@@ -204,6 +205,10 @@ pub struct Library {
     downloads: downloads_page::DownloadsState,
     /// Steam's settings for the selected Steam game.
     steam: steam_card::SteamState,
+    /// Steam without its client: its sign-in.
+    steam_free: steam_free::SteamFreeUi,
+    /// Which way the selected Steam game starts, for its app id and the user's choice.
+    steam_way: Option<((String, Option<bool>), Option<arkor_launch::shops::steam_free::Way>)>,
     /// The selected game's saves and the cloud's.
     saves: saves::SavesUi,
     mods: mods_page::ModsUi,
@@ -311,6 +316,8 @@ impl Library {
             settings_tab: Default::default(),
             downloads: Default::default(),
             steam: Default::default(),
+            steam_free: Default::default(),
+            steam_way: None,
             saves: Default::default(),
             mods: Default::default(),
             trouble: Default::default(),

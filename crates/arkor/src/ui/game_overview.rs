@@ -494,6 +494,11 @@ impl Library {
         };
         let saves_note = self.saves_note(entry);
         let launch_note = match &entry.kind {
+            GameKind::Steam { .. }
+                if self.steam_way(cx) == Some(arkor_launch::shops::steam_free::Way::Free) =>
+            {
+                self.tr("Opens without Steam", "Steam'siz açılır").to_string()
+            }
             GameKind::Steam { .. } => self.tr("Opens with Steam", "Steam ile açılır").to_string(),
             GameKind::Epic { .. } | GameKind::Amazon { .. } => {
                 self.tr("Opens with its store's tools", "Mağazasının araçlarıyla açılır").to_string()

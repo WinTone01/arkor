@@ -235,11 +235,14 @@ impl Library {
         }
 
         let through_arkor = !self.profile.steam.no_arkor;
+        let error = st.error.clone();
+        let way = self.steam_way_row(cx);
         let mut card = widgets::section("Steam")
             .child(status)
-            .when_some(st.error.clone(), |d, e| {
+            .when_some(error, |d, e| {
                 d.child(div().text_sm().text_color(pal::warning()).child(format!("⚠ {e}")))
             })
+            .children(way.map(|w| div().child(widgets::divider()).child(w)))
             .child(widgets::divider())
             .child(
                 div()

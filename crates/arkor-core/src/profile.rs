@@ -81,6 +81,10 @@ pub struct SteamSettings {
     /// Leave Arkor out of the game's launch options: Steam gets only the launch options
     /// written here, and Arkor's other settings (MangoHud, lsfg-vk, environment) do not apply.
     pub no_arkor: bool,
+    /// Try the game without the Steam client although it uses Steam's interface (with
+    /// Settings → Connections → Steam without its client).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub without_client: Option<bool>,
 }
 
 /// A second program started together with the game (e.g. a trainer or mod manager).
@@ -425,6 +429,9 @@ pub struct Global {
     /// Steam's downloads are controlled through its developer port (off unless asked for:
     /// any program on the computer can use that port while it is open).
     pub steam_control: bool,
+    /// Steam's games without its client where that works, through Aurelia (experimental; off
+    /// unless asked for: it is not Valve's).
+    pub steam_free: bool,
     /// The pad's middle button brings Steam forward (Steam's own setting, set through its
     /// port while it is controlled).
     pub guide_opens_steam: bool,

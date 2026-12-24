@@ -12,6 +12,7 @@ pub mod epic;
 pub mod gog;
 pub mod helper;
 mod steam;
+pub mod steam_free;
 pub mod vault;
 
 use std::collections::BTreeMap;
@@ -377,8 +378,15 @@ pub fn info(shop: Shop, id: &str, linux: bool) -> anyhow::Result<Info> {
         Shop::Epic => epic::info(id),
         Shop::Gog => gog::info(id, linux),
         Shop::Amazon => amazon::info(id),
-        // Steam tells nothing ahead of time; its download says the size.
-        Shop::Steam => Ok(Info::default()),
+        // The client tells nothing ahead of time; its download says the size.
+        Shop::Steam => Ok(match steam_free::installs(id).then(|| steam_free::sizes(id)) {
+            Some(Ok((download, disk))) => Info {
+                download,
+                disk,
+                ..Info::default()
+            },
+            _ => Info::default(),
+        }),
     }?;
     if let Some(path) = info_file(shop, id, linux) {
         let _ = write_json(&path, &info);
@@ -572,7 +580,7 @@ pub(crate) fn run(key: &str) -> anyhow::Result<String> {
             Shop::Gog => gog::update(&game, &order, repair)?,
             Shop::Amazon => amazon::update(&game, repair)?,
             Shop::Steam if repair => steam::repair(&game)?,
-            Shop::Steam => {}
+            Shop::Steam => steam::update(&game)?,
         }
         return Ok(game.title);
     }
@@ -704,7 +712,8 @@ pub fn updates() -> Vec<(Installed, String)> {
             Shop::Epic => epic::updates(&games),
             Shop::Gog => gog::updates(&games),
             Shop::Amazon => amazon::updates(&games),
-            // Steam keeps its games up to date itself.
+            Shop::Steam if steam_free::on() && !crate::steam_link::steam_running() => steam_free::updates(&games),
+            // The client keeps its games up to date itself.
             Shop::Steam => Ok(Vec::new()),
         };
         out.extend(found.unwrap_or_default());

@@ -19,6 +19,10 @@ pub struct AppInfo {
     /// `game`, `application`, `tool`, `demo`, `dlc`, … (lowercase).
     pub kind: String,
     pub installdir: String,
+    /// There is a build for Linux.
+    pub linux: bool,
+    /// It uses Valve's own anti-cheat (VAC).
+    pub vac: bool,
 }
 
 /// A small reader of Valve's binary key-values.
@@ -62,6 +66,21 @@ enum KvValue {
 }
 
 impl Kv {
+    /// Whether there is a value of any kind at `path`.
+    fn has(&self, path: &[&str]) -> bool {
+        let Some((last, first)) = path.split_last() else {
+            return false;
+        };
+        let mut map = self;
+        for k in first {
+            match map.0.get(*k) {
+                Some(KvValue::Map(m)) => map = m,
+                _ => return false,
+            }
+        }
+        map.0.contains_key(*last)
+    }
+
     fn get(&self, path: &[&str]) -> Option<&str> {
         let (last, first) = path.split_last()?;
         let mut map = self;
@@ -178,6 +197,9 @@ fn read_app(r: &mut Reader, strings: Option<&[String]>) -> Option<AppInfo> {
         name: text(&["common", "name"]),
         kind: text(&["common", "type"]).to_lowercase(),
         installdir: text(&["config", "installdir"]),
+        linux: text(&["common", "oslist"]).split(',').any(|o| o == "linux"),
+        // The store's category "Valve Anti-Cheat enabled".
+        vac: kv.has(&["common", "category", "category_8"]),
     })
 }
 
@@ -655,7 +677,7 @@ mod tests {
         let info = AppInfo {
             name: "Portal \"2\"".into(),
             kind: "game".into(),
-            installdir: String::new(),
+            ..Default::default()
         };
         let p = write_install_manifest(tmp.path(), 620, &info, "765").unwrap();
         let text = std::fs::read_to_string(&p).unwrap();

@@ -239,6 +239,11 @@ each desktop allows in its own way:
 - Arkor can control Steam (installing, moving and removing games, achievements, workshop)
   through Steam's developer port. That is optional, in Settings → Connections. While it is on,
   any program on your computer can use that port with your Steam account.
+- Steam games can be installed and updated without opening Steam (experimental, off by default,
+  in Settings → Connections). This uses [Aurelia](https://github.com/Drackrath/Aurelia), an
+  unofficial Steam client that Valve has not approved, at your account's risk. Steam must stay
+  installed; games with an anti-cheat or Steam's DRM always start with it, and most others need
+  it to run, too. It needs glibc 2.39 or newer.
 - Store logins stay on your computer, encrypted where systemd can do it.
 - It is developed on an NVIDIA card. Reports from AMD and Intel users are especially welcome:
   `arkor system` prints a report of your computer without names, logins or files, to paste into
@@ -314,7 +319,7 @@ index, ROM scanning, LaunchBox and RetroAchievements code Arkor's emulator suppo
 [LaunchBox Games Database](https://gamesdb.launchbox-app.com), [libretro-thumbnails](https://github.com/libretro-thumbnails),
 [RetroAchievements](https://retroachievements.org), [AnyPS5](https://github.com/boykopovar/AnyPS5), [RetroArch](https://www.retroarch.com)
 and the libretro buildbot, the emulators themselves, and the store helpers
-[legendary](https://github.com/legendary-gl/legendary), [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl)
+[legendary](https://github.com/legendary-gl/legendary), [Aurelia](https://github.com/Drackrath/Aurelia), [gogdl](https://github.com/Heroic-Games-Launcher/heroic-gogdl)
 and [nile](https://github.com/imLinguin/nile),
 [GOverlay](https://github.com/benjamimgois/goverlay), [MangoHud](https://github.com/flightlessmango/MangoHud),
 [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom),

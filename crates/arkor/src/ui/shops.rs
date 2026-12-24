@@ -487,6 +487,14 @@ impl Library {
                 "Steam'in oyun listesi okunamadı: Steam'i bir kez aç, sonra yenile",
             )
             .into()
+        } else if error.starts_with("disk_full") {
+            self.tr("The disk is full", "Diskte yer kalmadı").into()
+        } else if error.starts_with("steam_running") || error.starts_with("steam_downloading") {
+            self.tr(
+                "Steam is using this game now: try again when it is done",
+                "Steam şu an bu oyunu kullanıyor: işi bitince yeniden dene",
+            )
+            .into()
         } else if error == "the store helper failed" {
             self.tr("The store did not answer", "Mağaza yanıt vermedi")
                 .into()

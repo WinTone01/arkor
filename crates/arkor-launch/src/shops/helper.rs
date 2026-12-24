@@ -1,5 +1,5 @@
 //! The helper programs that talk to the stores (the ones Heroic uses, too): legendary for
-//! Epic, gogdl for GOG, nile for Amazon. A fixed version of each is downloaded from its
+//! Epic, gogdl for GOG, nile for Amazon, and Aurelia for Steam without its client. A fixed version of each is downloaded from its
 //! GitHub releases and checked against a known checksum.
 
 use std::io::{BufRead, BufReader, Read};
@@ -43,12 +43,12 @@ const fn x86(shop: Shop) -> Helper {
             url: "https://github.com/imLinguin/nile/releases/download/v1.2.0/nile_linux_x86_64",
             sha256: "d73519514df9d52c50c6feec629373cc3a0d9504e087b6c7372a8ca8a95e7bfe",
         },
-        // Never used: Steam games go through the Steam client.
+        // Only for Steam without its client (`super::steam_free`).
         Shop::Steam => Helper {
-            name: "steam",
-            version: "",
-            url: "",
-            sha256: "",
+            name: "aurelia",
+            version: "0.7.1",
+            url: "https://github.com/Drackrath/Aurelia/releases/download/v0.7.1/aurelia_linux_x86_64",
+            sha256: "0cce5223a95d369c704ecfde297c8812b73ea8d280fdab811c8aff69ee29d714",
         },
     }
 }
@@ -75,7 +75,6 @@ fn sha256(path: &Path) -> anyhow::Result<String> {
 /// The store's helper, downloading Arkor's pinned version when it is missing or another one.
 /// Blocking.
 pub fn ensure(shop: Shop) -> anyhow::Result<PathBuf> {
-    anyhow::ensure!(shop != Shop::Steam, "Steam needs no helper");
     // Tests put their own stand-in here.
     if let Some(dir) = std::env::var_os("ARKOR_STORE_HELPERS") {
         return Ok(PathBuf::from(dir).join(x86(shop).name));
@@ -123,7 +122,13 @@ pub fn command(shop: Shop) -> anyhow::Result<Command> {
         Shop::Amazon => {
             cmd.env("NILE_CONFIG_PATH", &dir);
         }
-        Shop::Steam => {}
+        Shop::Steam => {
+            cmd.env("AURELIA_CONFIG_DIR", &dir)
+                // Each command by itself: nothing stays in the background.
+                .env("AURELIA_NO_DAEMON", "1")
+                // Arkor seals the login as it does the other stores'.
+                .env("AURELIA_DISABLE_KEYRING", "1");
+        }
     }
     cmd.env("PYTHONUNBUFFERED", "1").stdin(Stdio::null());
     Ok(cmd)
@@ -139,7 +144,8 @@ pub struct Output {
 impl Output {
     /// The most telling line of what went wrong.
     pub fn error(&self) -> String {
-        error_line(&self.stderr)
+        json_error(&self.stdout)
+            .or_else(|| error_line(&self.stderr))
             .or_else(|| error_line(&self.stdout))
             .unwrap_or_else(|| "the store helper failed".into())
     }
@@ -151,6 +157,17 @@ impl Output {
         let start = text.find(['{', '[']).unwrap_or(0);
         serde_json::from_str(&text[start..]).map_err(|_| anyhow::anyhow!("{}", self.error()))
     }
+}
+
+/// The error in Aurelia's answer (`{"error":"…","type":"…"}`), with its kind.
+fn json_error(text: &str) -> Option<String> {
+    let line = text.lines().rev().find(|l| l.starts_with("{\"error\""))?;
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    let error = v["error"].as_str()?;
+    Some(match v["type"].as_str() {
+        Some(kind) => format!("{kind}: {error}"),
+        None => error.to_string(),
+    })
 }
 
 /// The last error in a helper's log, without its logger prefix.
@@ -267,6 +284,18 @@ const MIB: f64 = 1024. * 1024.;
 
 /// Reads one log line (all three helpers report alike).
 pub fn parse_line(line: &str) -> LogState {
+    // Aurelia's: one JSON document per line.
+    if line.starts_with('{') {
+        let v: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+        if v["event"] != "progress" {
+            return LogState::default();
+        }
+        return LogState {
+            percent: v["percent"].as_f64(),
+            speed: v["speed_bps"].as_f64(),
+            size: v["total_bytes"].as_u64(),
+        };
+    }
     let number = |after: &str| -> Option<f64> {
         let rest = &line[line.find(after)? + after.len()..];
         let rest = rest.trim_start();
@@ -394,7 +423,9 @@ struct Tail(std::collections::VecDeque<String>);
 impl Tail {
     fn push(&mut self, line: String) {
         // Progress lines would push the interesting ones out.
-        if line.contains("= Progress:") || line.contains("\t- ") || line.contains("Downloaded:") {
+        if line.contains("= Progress:") || line.contains("\t- ") || line.contains("Downloaded:")
+            || line.contains("\"event\":\"progress\"")
+        {
             return;
         }
         self.0.push_back(line);
@@ -427,6 +458,15 @@ mod tests {
         let d = parse_line("[cli] INFO: Download size: 100.00 MiB (Compression savings: 1%)");
         assert_eq!(d.size, Some(100 * 1024 * 1024));
         assert_eq!(parse_line("[cli] INFO: Logging in..."), LogState::default());
+        let a = parse_line(
+            r#"{"event":"progress","state":"downloading","total_bytes":1000,"percent":31.8,"speed_bps":117}"#,
+        );
+        assert_eq!((a.percent, a.speed, a.size), (Some(31.8), Some(117.), Some(1000)));
+        assert_eq!(parse_line(r#"{"event":"result","percent":5}"#), LogState::default());
+        assert_eq!(
+            json_error("x\n{\"error\":\"no room\",\"type\":\"disk_full\"}").as_deref(),
+            Some("disk_full: no room")
+        );
     }
 
     #[test]

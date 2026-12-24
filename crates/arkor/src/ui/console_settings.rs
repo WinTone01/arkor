@@ -763,6 +763,10 @@ impl Library {
                 "The short animation when console mode opens.",
                 "Konsol modu açılırken oynayan kısa animasyon.",
             ),
+            Opt::SteamFree => t(
+                "Installs without opening Steam. Games with an anti-cheat or Steam's DRM always start with it.",
+                "Steam açılmadan kurar. Hile koruması ya da Steam DRM'i olan oyunlar her zaman onunla açılır.",
+            ),
             Opt::SteamControl => t(
                 "Arkor can pause, order and start Steam's downloads.",
                 "Arkor Steam'in indirmelerini duraklatabilir, sıralayabilir, başlatabilir.",
@@ -1721,6 +1725,20 @@ impl Library {
                 )
                 .into();
                 rows.push(control);
+                // Signing in needs what it risks to be read first: that is on the desktop.
+                if arkor_launch::shops::steam_free::signed_in() {
+                    let mut free = line(
+                        Opt::SteamFree,
+                        "download",
+                        t("Steam without its client", "Steam istemcisi olmadan"),
+                    );
+                    free.items[0].sub = t(
+                        "Experimental: installs without opening Steam; games that need it still use it",
+                        "Deneysel: Steam açılmadan kurar; Steam isteyen oyunlar yine onunla açılır",
+                    )
+                    .into();
+                    rows.push(free);
+                }
                 if g.steam_control {
                     let mut guide = line(
                         Opt::GuideSteam,
@@ -1936,6 +1954,7 @@ impl Library {
             Opt::Sounds => Value::Switch(g.appearance.sounds),
             Opt::ConsoleIntro => Value::Switch(!g.console_no_intro),
             Opt::SteamControl => Value::Switch(g.steam_control),
+            Opt::SteamFree => Value::Switch(g.steam_free),
             Opt::GlobalHud => Value::Switch(g.mangohud.enabled),
             Opt::FullScreen => Value::Switch(!g.console_windowed),
             Opt::CloudSaves => Value::Switch(!g.no_cloud_saves),

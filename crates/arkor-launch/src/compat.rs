@@ -218,6 +218,15 @@ pub fn lookup(game: &Lookup) -> Compat {
     c
 }
 
+/// The anti-cheat a Steam game is listed with, from the list fetched before. Reads a file
+/// only.
+pub(crate) fn known_anticheat(appid: &str, name: &str) -> Option<String> {
+    let path = cache_dir().ok()?.join("areweanticheatyet.json");
+    let list: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let game = find_anticheat(&list, None, Some(appid), name)?;
+    Some(anticheat_of(game).1.join(", ")).filter(|n| !n.is_empty())
+}
+
 /// What was found before, without asking anyone. Reads a file only.
 pub fn cached(game: &Lookup) -> Option<Compat> {
     let safe: String = format!("{}-{}", game.platform, game.id)

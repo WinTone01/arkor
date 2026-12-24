@@ -147,6 +147,8 @@ pub(super) enum Opt {
     Sounds,
     /// Steam's downloads are controlled through its developer port.
     SteamControl,
+    /// Steam without its client.
+    SteamFree,
     /// The pad's middle button brings Steam forward.
     GuideSteam,
     /// The computer's own settings (see `console_system`).

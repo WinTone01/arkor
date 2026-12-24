@@ -556,7 +556,13 @@ pub fn stop_game(appid: &str) {
 /// `arkor launch` for a Steam game: applies Arkor's settings to Steam, asks Steam to start
 /// the game, then waits while it runs (so Arkor shows it as running and can stop it).
 pub fn launch(appid: &str, id: &GameId) -> anyhow::Result<i32> {
+    use crate::shops::steam_free::{self, Way, Why};
     let profile = Profile::load(id).unwrap_or_default();
+    match steam_free::way(appid, &crate::game_name(id), &profile) {
+        Way::Free => return steam_free::play(appid, id, &profile),
+        Way::Client(Why::Off) => {}
+        Way::Client(why) => eprintln!("arkor: this game needs the Steam client ({why:?})"),
+    }
     match sync(appid, id, &profile) {
         Ok(changed) if !changed.is_empty() => {
             eprintln!("arkor: set this game's {} in Steam", changed.join(" and "))

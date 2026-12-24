@@ -657,6 +657,7 @@ impl Library {
                 self.console_overlay(Overlay::Ask(text, yes, Act::SteamControl(true)));
             }
             Opt::SteamControl => self.set_steam_control(false, cx),
+            Opt::SteamFree => self.set_steam_free(!self.global.steam_free, cx),
             Opt::Quick(ix) => {
                 if let Some((_, _, toggle)) = crate::ui::features::QUICK.get(*ix) {
                     toggle(self);

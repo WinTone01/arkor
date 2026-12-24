@@ -448,3 +448,105 @@ fn helpers_download_and_run() {
 fn free_space_of_a_folder_that_does_not_exist_yet() {
     assert!(free_space(Path::new("/tmp/does/not/exist")).unwrap() > 0);
 }
+
+/// Steam without its client, with a stand-in for Aurelia and a made-up Steam folder.
+#[test]
+fn steam_without_its_client() {
+    use super::steam_free::{self, Step, Way, Why};
+    let home = Home::new();
+    let old_home = std::env::var_os("HOME");
+    let me = home.tmp.path().join("home");
+    let steam = me.join(".local/share/Steam");
+    std::fs::create_dir_all(steam.join("steamapps/common/Owl")).unwrap();
+    std::fs::create_dir_all(steam.join("config")).unwrap();
+    std::fs::write(
+        steam.join("steamapps/libraryfolders.vdf"),
+        format!(
+            "\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\" \"{}\"\n}}\n}}\n",
+            steam.display()
+        ),
+    )
+    .unwrap();
+    // SAFETY: tests that change the environment hold CONFIG_ENV_LOCK.
+    unsafe { std::env::set_var("HOME", &me) };
+    home.helper(
+        "aurelia",
+        r#"cd "$AURELIA_CONFIG_DIR" || exit 9
+[ "$AURELIA_NO_DAEMON$AURELIA_DISABLE_KEYRING" = 11 ] || exit 8
+echo "$@" >> calls
+case "$*" in
+  "login --qr"*) echo '{"event":"qr_challenge","url":"https://s.team/q/1/2"}' >&2
+    echo '{"event":"qr_scanned"}' >&2
+    echo '{"token":"t"}' > session.json
+    echo '{"logged_in":true,"account":"tester"}'
+    echo '{"event":"result","ok":true,"type":"approved","account":"tester"}';;
+  "list --json") echo '{"steam_id":1,"games":[{"app_id":7,"name":"Owl"}]}' > library_cache.json
+    echo '[{"app_id":7,"name":"Owl","is_owned":true,"type":"Game"},
+      {"app_id":8,"name":"Owl DLC","is_owned":true,"type":"DLC"},
+      {"app_id":9,"name":"Borrowed","is_owned":false,"type":"Game"}]';;
+  "install 7 --platform windows --library "*)
+    echo '{"event":"progress","percent":50.0,"speed_bps":10,"total_bytes":100}' >&2;;
+  "install 6"*) echo '{"error":"no room","hint":"x","type":"disk_full"}'; exit 85;;
+  "update --json") echo '{"updates":[{"app_id":7,"name":"Owl"}],"pinned":[]}';;
+esac"#,
+    );
+    assert!(!steam_free::signed_in());
+    let mut steps = Vec::new();
+    steam_free::sign_in(|s| steps.push(s), &Default::default()).unwrap();
+    assert_eq!(steps, [Step::Code("https://s.team/q/1/2".into()), Step::Scanned]);
+    assert_eq!(steam_free::account().as_deref(), Some("tester"));
+    // Signed in is not switched on.
+    assert!(!steam_free::on());
+    let mut global = arkor_core::Global::load_or_import().unwrap();
+    global.steam_free = true;
+    global.save().unwrap();
+    assert!(steam_free::on());
+    assert!(logged_in(Shop::Steam));
+
+    let titles: Vec<String> = refresh(Shop::Steam).unwrap().into_iter().map(|g| g.title).collect();
+    assert_eq!(titles, ["Owl"]);
+    // Another account's game goes through the client that has it.
+    assert_eq!(
+        steam_free::way("9", "Borrowed", &Default::default()),
+        Way::Client(Why::OtherAccount)
+    );
+    steam_free::install("7", "Owl", &steam).unwrap();
+    let err = steam_free::install("6", "Six", &steam).unwrap_err();
+    assert!(err.to_string().contains("disk_full"), "{err}");
+    let owl = Installed {
+        shop: Shop::Steam,
+        id: "7".into(),
+        title: "Owl".into(),
+        path: steam.join("steamapps/common/Owl"),
+        version: String::new(),
+        linux: false,
+        size: None,
+    };
+    assert_eq!(steam_free::updates(&[owl]).unwrap().len(), 1);
+    // Its anti-cheat cannot be told without Steam's app info: the client then.
+    std::fs::write(
+        steam.join("steamapps/appmanifest_7.acf"),
+        "\"AppState\"\n{\n\"appid\" \"7\"\n\"name\" \"Owl\"\n\"StateFlags\" \"4\"\n\"installdir\" \"Owl\"\n}\n",
+    )
+    .unwrap();
+    assert_eq!(
+        steam_free::way("7", "Owl", &Default::default()),
+        Way::Client(Why::Unknown)
+    );
+    let calls = std::fs::read_to_string(home.store(Shop::Steam).join("calls")).unwrap();
+    assert!(calls.contains("config cloud-sync off --json"), "{calls}");
+
+    steam_free::sign_out().unwrap();
+    assert!(!steam_free::signed_in() && !steam_free::on());
+    assert_eq!(
+        steam_free::way("7", "Owl", &Default::default()),
+        Way::Client(Why::Off)
+    );
+    // SAFETY: as above.
+    unsafe {
+        match old_home {
+            Some(h) => std::env::set_var("HOME", h),
+            None => std::env::remove_var("HOME"),
+        }
+    }
+}

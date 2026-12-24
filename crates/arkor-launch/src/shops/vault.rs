@@ -96,7 +96,8 @@ impl Login {
             Shop::Epic => "user.json",
             Shop::Gog => "auth.json",
             Shop::Amazon => "nile/current_user.json",
-            Shop::Steam => return None,
+            // Aurelia's; the real client keeps its own.
+            Shop::Steam => "session.json",
         });
         // Another data folder has other logins.
         use std::hash::{Hash, Hasher};

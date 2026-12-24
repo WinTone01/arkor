@@ -18,6 +18,8 @@ usage:
   arkor url <arkor://launch/ID | arkor://open/PAGE | heroic://launch/…>
                                           follow a link (a shortcut, a browser)
   arkor steam control on|off              Arkor's control of Steam (its developer port)
+  arkor steam free login|logout|on|off|status
+                                          Steam without its client, experimental (Aurelia)
   arkor list                              print the library
   arkor system                            machine, desktop and tool report (for bug reports)
   arkor detect                            print games found in other launchers
@@ -358,6 +360,7 @@ fn main() -> anyhow::Result<()> {
             println!("Steam control {}", if on { "on" } else { "off" });
             Ok(())
         }
+        Some("steam") if args.get(1).map(String::as_str) == Some("free") => steam_free(&args[2..]),
         Some("list") => list(),
         Some("system") => {
             print!("{}", arkor_launch::tools::diagnostics());
@@ -1130,6 +1133,50 @@ fn backup(args: &[String]) -> anyhow::Result<()> {
         Some("restore") => {
             backup::restore(std::path::Path::new(arg(args, 1)?))?;
             println!("restored");
+        }
+        _ => anyhow::bail!(USAGE),
+    }
+    Ok(())
+}
+
+/// Steam without its client.
+fn steam_free(args: &[String]) -> anyhow::Result<()> {
+    use arkor_launch::shops::steam_free::{self as free, Step};
+    let set = |on: bool| -> anyhow::Result<()> {
+        let mut global = arkor_core::Global::load_or_import()?;
+        global.steam_free = on;
+        global.save()
+    };
+    match args.first().map(String::as_str) {
+        Some("login") => {
+            free::sign_in(
+                |s| match s {
+                    Step::Code(url) => println!("scan this address as a QR code: {url}"),
+                    Step::Scanned => println!("approve it on the phone"),
+                },
+                &Default::default(),
+            )?;
+            println!("signed in as {}", free::account().unwrap_or_default());
+        }
+        Some("logout") => {
+            set(false)?;
+            free::sign_out()?;
+        }
+        Some("on") => {
+            anyhow::ensure!(free::signed_in(), "sign in first: arkor steam free login");
+            set(true)?;
+        }
+        Some("off") => set(false)?,
+        Some("status") => {
+            println!("can run here  {}", free::supported());
+            println!("signed in     {}", free::account().unwrap_or("no".into()));
+            println!("on            {}", free::on());
+            for g in &Library::load()?.games {
+                if let GameKind::Steam { appid } = &g.kind {
+                    let profile = arkor_core::Profile::load(&g.game_id()).unwrap_or_default();
+                    println!("  {:<32} {:?}", g.name, free::way(appid, &g.name, &profile));
+                }
+            }
         }
         _ => anyhow::bail!(USAGE),
     }

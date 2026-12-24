@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use arkor_stores::{steam_library as lib, vdf_edit};
 
-use super::{Installed, Order, Owned, Shop};
+use super::{Installed, Order, Owned, Shop, steam_free};
 use crate::progress::{self, Transfer};
 use crate::steam_downloads::{self, Step};
 use crate::{steam_api, steam_control, steam_link, tools};
@@ -18,28 +18,57 @@ use crate::{steam_api, steam_control, steam_link, tools};
 const CDN: &str = "https://shared.steamstatic.com/store_item_assets/steam/apps";
 
 pub(super) fn logged_in() -> bool {
-    lib::account().is_some()
+    lib::account().is_some() || steam_free::on()
 }
 
 pub(super) fn account() -> Option<String> {
     lib::account()
         .map(|(_, name)| name)
         .filter(|n| !n.is_empty())
+        .or_else(steam_free::account)
+}
+
+/// A game of the account's, with its pictures' addresses.
+pub(super) fn owned_game(id: u32, title: String) -> Owned {
+    Owned {
+        id: id.to_string(),
+        title,
+        cover: Some(format!("{CDN}/{id}/library_600x900.jpg")),
+        wide: Some(format!("{CDN}/{id}/library_hero.jpg")),
+        linux: false,
+        windows: true,
+        namespace: None,
+    }
 }
 
 pub(super) fn owned() -> anyhow::Result<Vec<Owned>> {
-    Ok(lib::games()?
-        .into_iter()
-        .map(|(id, info)| Owned {
-            id: id.to_string(),
-            title: info.name,
-            cover: Some(format!("{CDN}/{id}/library_600x900.jpg")),
-            wide: Some(format!("{CDN}/{id}/library_hero.jpg")),
-            linux: false,
-            windows: true,
-            namespace: None,
-        })
-        .collect())
+    let client = || -> anyhow::Result<Vec<Owned>> {
+        Ok(lib::games()?
+            .into_iter()
+            .map(|(id, info)| owned_game(id, info.name))
+            .collect())
+    };
+    if !steam_free::on() {
+        return client();
+    }
+    // Steam's own list has the games never installed here, too; the client may be signed in
+    // to another account, whose games stay.
+    match steam_free::owned() {
+        Ok(mut games) => {
+            let more = client().unwrap_or_default();
+            games.extend(
+                more.into_iter()
+                    .filter(|m| !games.iter().any(|g| g.id == m.id))
+                    .collect::<Vec<_>>(),
+            );
+            Ok(games)
+        }
+        Err(e) if lib::account().is_none() => Err(e),
+        Err(e) => {
+            eprintln!("arkor: Steam's list without its client: {e:#}");
+            client()
+        }
+    }
 }
 
 pub(super) fn installed() -> anyhow::Result<Vec<Installed>> {
@@ -169,6 +198,18 @@ fn add_library(root: &std::path::Path, chosen: &std::path::Path) -> anyhow::Resu
 
 pub(super) fn install(id: &str, order: &Order) -> anyhow::Result<()> {
     let appid: u32 = id.parse().context("not a Steam app")?;
+    if steam_free::installs(id) {
+        let root = lib::root().context("Steam is not installed")?;
+        let index = match &order.steam_new_folder {
+            Some(chosen) => Some(add_library(&root, chosen)?),
+            None => order.steam_folder,
+        };
+        let library = index
+            .and_then(|i| libraries_in(&root).into_iter().find(|l| l.index == i))
+            .filter(|l| l.mounted)
+            .map_or(root, |l| l.path);
+        return steam_free::install(id, &order.title, &library);
+    }
     if lib::progress(appid).is_none() && steam_control::on() {
         let folder = match &order.steam_new_folder {
             Some(chosen) => Some(steam_api::add_folder(&library_folder(chosen))?),
@@ -260,7 +301,18 @@ fn watch(appid: u32, label: &str) -> anyhow::Result<()> {
     }
 }
 
+/// The client keeps its games up to date itself; without it Arkor does.
+pub(super) fn update(game: &Installed) -> anyhow::Result<()> {
+    if steam_free::installs(&game.id) {
+        return steam_free::update(&game.id, &game.title);
+    }
+    Ok(())
+}
+
 pub(super) fn repair(game: &Installed) -> anyhow::Result<()> {
+    if steam_free::installs(&game.id) {
+        return steam_free::verify(&game.id, &game.title);
+    }
     if steam_control::on() {
         let transfer = Transfer::begin(&game.title, None);
         return steam_api::verify(
