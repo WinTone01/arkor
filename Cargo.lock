@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "arkor"
-version = "1.8.14"
+version = "1.8.15"
 dependencies = [
  "anyhow",
  "arkor-core",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "arkor-core"
-version = "1.8.14"
+version = "1.8.15"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "arkor-launch"
-version = "1.8.14"
+version = "1.8.15"
 dependencies = [
  "anyhow",
  "arkor-core",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "arkor-login"
-version = "1.8.14"
+version = "1.8.15"
 dependencies = [
  "gilrs",
  "gtk",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "arkor-stores"
-version = "1.8.14"
+version = "1.8.15"
 dependencies = [
  "anyhow",
  "arkor-core",
