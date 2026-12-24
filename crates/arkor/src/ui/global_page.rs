@@ -205,27 +205,6 @@ impl Library {
             );
         }
 
-        let discord_id = self.field(
-            "discord-app-id",
-            |this| this.global.discord.app_id.clone(),
-            "123456789012345678",
-            cx,
-            |this, text| {
-                this.global.discord.app_id = text.trim().to_string();
-                this.save();
-            },
-        );
-        let sgdb = self.field(
-            "sgdb-key",
-            |this| this.global.steamgriddb_key.clone(),
-            self.tr("SteamGridDB API key", "SteamGridDB API anahtarı"),
-            cx,
-            |this, text| {
-                this.global.steamgriddb_key = text.trim().to_string();
-                this.save();
-            },
-        );
-
         use super::style;
         let tab = self.settings_tab;
         let switch = |id: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Self)| {
@@ -390,29 +369,12 @@ impl Library {
                     .gap(px(20.))
                     .child(style::rows_card(None, rows))
                     .child(self.render_pin_settings(cx))
-                    .child(self.render_info_settings(cx))
             }
             SettingsTab::Clips => self.render_clips(cx),
             SettingsTab::Updates => self.render_updates_settings(cx),
             SettingsTab::Appearance => self.render_appearance(_window, cx),
             SettingsTab::Defaults => self.render_defaults(cx),
-            SettingsTab::Integrations => div()
-                .flex()
-                .flex_col()
-                .gap(px(20.))
-                .child(self.render_links_summary(cx))
-                .child(
-                    widgets::section(self.tr("Cover art (SteamGridDB)", "Kapak resimleri (SteamGridDB)"))
-                        .child(sgdb),
-                )
-                .child(
-                    widgets::section("Discord")
-                        .child(widgets::label(self.tr(
-                            "Application ID (create an application at discord.com/developers; its name is what Discord shows):",
-                            "Uygulama kimliği (discord.com/developers'ta bir uygulama oluştur; Discord onun adını gösterir):",
-                        )))
-                        .child(discord_id),
-                ),
+            SettingsTab::Integrations => self.render_connections(cx),
             SettingsTab::Shortcuts => self.render_shortcut_list(),
         };
         let (title, lead) = self.settings_tab_text(tab);
@@ -426,16 +388,7 @@ impl Library {
             .child(content);
         // Wide windows list the other parts beside the page, narrow ones above it.
         if self.viewport_w >= 1240. {
-            // The page around lays its children out in a column: the row goes inside one.
-            div().child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(28.))
-                    .child(self.settings_rail(cx))
-                    .child(page),
-            )
+            style::with_rail(self.settings_rail(cx), page)
         } else {
             let entries = SettingsTab::ALL
                 .into_iter()
@@ -463,34 +416,19 @@ impl Library {
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(pal::muted())
-                    .child(self.tr(en, tr).to_uppercase()),
+                    .child(self.tr(en, tr)),
             );
             for &t in tabs {
                 let on = t == self.settings_tab;
                 let ix = SettingsTab::ALL.iter().position(|x| *x == t).unwrap_or(0);
                 rail = rail.child(
-                    div()
-                        .id(("settings-rail", ix))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .h(px(38.))
-                        .px(px(12.))
-                        .rounded(px(10.))
-                        .cursor_pointer()
-                        .text_sm()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .when(on, |d| d.bg(pal::accent_soft()).text_color(pal::accent_light()))
-                        .when(!on, |d| {
-                            d.text_color(pal::text_soft())
-                                .hover(|h| h.bg(pal::raised()).text_color(pal::text()))
-                        })
-                        .child(style::icon(
-                            t.icon(),
-                            16.,
-                            if on { pal::accent_light() } else { pal::muted() },
-                        ))
-                        .child(self.settings_tab_text(t).0)
+                    style::rail_item(
+                        ("settings-rail", ix),
+                        Some(t.icon()),
+                        self.settings_tab_text(t).0,
+                        on,
+                        false,
+                    )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.settings_tab = t;
                             cx.notify();
@@ -589,10 +527,32 @@ impl Library {
         picker
     }
 
-    /// Settings → Connections: every service on one card, as in the design.
-    fn render_links_summary(&mut self, cx: &mut Context<Self>) -> Div {
+    /// Settings → Connections: every service once, with what it needs right under it.
+    fn render_connections(&mut self, cx: &mut Context<Self>) -> Div {
         use super::style;
-        let tag = |t: &'static str| style::tag(t, style::pal::accent()).into_any_element();
+        let sgdb = self.field(
+            "sgdb-key",
+            |this| this.global.steamgriddb_key.clone(),
+            self.tr("API key", "API anahtarı"),
+            cx,
+            |this, text| {
+                this.global.steamgriddb_key = text.trim().to_string();
+                this.save();
+            },
+        );
+        let discord_on = self.global.discord.enabled;
+        let discord_id = discord_on.then(|| {
+            self.field(
+                "discord-app-id",
+                |this| this.global.discord.app_id.clone(),
+                "123456789012345678",
+                cx,
+                |this, text| {
+                    this.global.discord.app_id = text.trim().to_string();
+                    this.save();
+                },
+            )
+        });
         let flip = |id: &'static str, on: bool, cx: &mut Context<Self>, f: fn(&mut Self, bool, &mut Context<Self>)| {
             widgets::switch(on)
                 .id(id)
@@ -603,57 +563,66 @@ impl Library {
                 }))
                 .into_any_element()
         };
-        let has_sgdb = !self.global.steamgriddb_key.is_empty();
-        let has_igdb = self.info_igdb.unwrap_or(false);
+        let mut info = vec![
+            style::row(
+                self.tr("Covers from SteamGridDB", "SteamGridDB'den kapaklar"),
+                self.tr(
+                    "More covers to choose from. The key is free: steamgriddb.com → Preferences → API.",
+                    "Seçebileceğin daha çok kapak. Anahtar ücretsiz: steamgriddb.com → Preferences → API.",
+                ),
+                Some(div().w(px(260.)).flex_none().child(sgdb).into_any_element()),
+            )
+            .into_any_element(),
+        ];
+        info.extend(self.info_rows(cx));
+
         let sunshine_found = arkor_launch::sunshine::config().is_some();
-        let rows = vec![
-            style::row(
-                "SteamGridDB",
-                self.tr("An API key for custom covers (below).", "Özel oyun kapakları için API anahtarı (aşağıda)."),
-                Some(tag(if has_sgdb { self.tr("Key added", "Anahtar eklendi") } else { self.tr("Add a key", "Anahtar ekle") })),
-            ),
-            style::row(
-                "IGDB",
-                self.tr("More game information and pictures (below).", "Daha çok oyun bilgisi ve görsel (aşağıda)."),
-                Some(tag(if has_igdb { self.tr("Connected", "Bağlı") } else { self.tr("Optional", "İsteğe bağlı") })),
-            ),
+        let mut sharing = vec![
             style::row(
                 "Discord",
                 self.tr("Show what you play. Needs the Discord app running.", "Oynadığın oyunu göster. Discord uygulamasının açık olması gerekir."),
-                Some(flip("discord", self.global.discord.enabled, cx, |this, on, _| {
+                Some(flip("discord", discord_on, cx, |this, on, _| {
                     this.global.discord.enabled = !on;
                     this.save();
                 })),
-            ),
+            )
+            .into_any_element(),
+        ];
+        if let Some(field) = discord_id {
+            sharing.push(
+                style::row(
+                    self.tr("Discord application ID", "Discord uygulama kimliği"),
+                    self.tr(
+                        "Create an application at discord.com/developers; its name is what Discord shows.",
+                        "discord.com/developers'ta bir uygulama oluştur; Discord onun adını gösterir.",
+                    ),
+                    Some(div().w(px(260.)).flex_none().child(field).into_any_element()),
+                )
+                .into_any_element(),
+            );
+        }
+        sharing.push(
             style::row(
                 "Sunshine / Apollo",
                 if sunshine_found {
                     self.tr("Add your games to the streaming list (Moonlight).", "Oyunlarını yayın listesine ekle (Moonlight).")
                 } else {
-                    self.tr("Sunshine is not set up on this computer.", "Bu bilgisayarda Sunshine kurulu değil.")
+                    self.tr(
+                        "Play on another screen over the network. Not installed on this computer.",
+                        "Oyunu ağ üzerinden başka bir ekranda oyna. Bu bilgisayarda kurulu değil.",
+                    )
                 },
-                Some(if sunshine_found || self.global.sunshine {
+                (sunshine_found || self.global.sunshine).then(|| {
                     flip("sunshine", self.global.sunshine, cx, |this, on, cx| {
                         this.global.sunshine = !on;
                         this.save();
                         this.sunshine_sync(cx);
                     })
-                } else {
-                    tag(self.tr("Not installed", "Kurulu değil"))
                 }),
-            ),
-            style::row(
-                "RetroAchievements",
-                self.tr("Achievements for old console games.", "Eski konsol oyunları için başarımlar."),
-                Some(
-                    style::go_button("links-ra", self.tr("Open", "Aç"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open(Some("emulators#achievements"));
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-            ),
+            )
+            .into_any_element(),
+        );
+        let accounts = vec![
             style::row(
                 "Steam",
                 self.steam_control_text(),
@@ -665,12 +634,38 @@ impl Library {
                         .on_click(cx.listener(move |this, _, _, cx| this.set_steam_control(!on, cx)))
                         .into_any_element()
                 }),
-            ),
+            )
+            .into_any_element(),
+            style::row(
+                "RetroAchievements",
+                self.tr("Achievements for old console games.", "Eski konsol oyunları için başarımlar."),
+                Some(
+                    style::go_button("links-ra", self.tr("Open", "Aç"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open(Some("emulators#achievements"));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
         ];
-        style::rows_card(
-            Some(self.tr("Services", "Hizmetler").into()),
-            rows.into_iter().map(|r| r.into_any_element()).collect(),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(20.))
+            .child(style::rows_card(
+                Some(self.tr("Covers and game information", "Kapaklar ve oyun bilgileri").into()),
+                info,
+            ))
+            .child(style::rows_card(
+                Some(self.tr("Sharing and streaming", "Paylaşım ve yayın").into()),
+                sharing,
+            ))
+            .child(style::rows_card(
+                Some(self.tr("Accounts", "Hesaplar").into()),
+                accounts,
+            ))
     }
 
     fn render_shortcut_list(&self) -> Div {

@@ -1,7 +1,6 @@
-//! The Settings overview, made of cards, and the links back above pages. Each card opens
-//! one page; nothing is set here, so every option stays where it was, one click further.
+//! The links back above pages, what each settings part is called, and the cards of pages
+//! that offer a choice of ways (Add game).
 
-use gpui::prelude::FluentBuilder;
 use gpui::{Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::global_page::SettingsTab;
@@ -9,26 +8,16 @@ use super::shell::Nav;
 use super::style::{self, pal};
 use super::{Library, Selection};
 
-/// Where a card leads.
-#[derive(Clone, Copy)]
-enum Goes {
-    Settings(SettingsTab),
-}
-
 impl Library {
     /// The link above a page back to where it was opened from.
     pub(super) fn back_target(&self) -> Option<(&'static str, Nav)> {
         let library = (self.nav_title(Nav::Library), Nav::Library);
         match self.selection? {
-            Selection::Global if self.global_hud_tab => None,
-            Selection::Global => Some((self.nav_title(Nav::Settings), Nav::Settings)),
-            Selection::Bench | Selection::Backups | Selection::Protons | Selection::System => None,
+            Selection::Global | Selection::Bench | Selection::Backups | Selection::Protons | Selection::System => None,
             Selection::Shops => Some(library),
             // An open way of adding has its own link back to the cards.
             Selection::Add if self.add.open => None,
-            Selection::SettingsHome | Selection::Downloads | Selection::Add => {
-                Some(library)
-            }
+            Selection::Downloads | Selection::Add => Some(library),
             Selection::Grid
             | Selection::Game(_)
             | Selection::Stats
@@ -63,8 +52,8 @@ impl Library {
             SettingsTab::Integrations => (
                 self.tr("Connections", "Bağlantılar"),
                 self.tr(
-                    "SteamGridDB covers, Discord, Sunshine streaming and achievements.",
-                    "SteamGridDB kapakları, Discord, Sunshine yayını ve başarımlar.",
+                    "Where covers and game information come from, and the services Arkor works with.",
+                    "Kapakların ve oyun bilgilerinin geldiği yerler, Arkor'un birlikte çalıştığı hizmetler.",
                 ),
             ),
             SettingsTab::Shortcuts => (
@@ -74,8 +63,8 @@ impl Library {
             SettingsTab::Privacy => (
                 self.tr("Privacy", "Gizlilik"),
                 self.tr(
-                    "Hidden games, their PIN and what Arkor looks up online.",
-                    "Gizli oyunlar, PIN'i ve Arkor'un internetten getirdikleri.",
+                    "Hidden games and the PIN they are kept behind.",
+                    "Gizli oyunlar ve onları koruyan PIN.",
                 ),
             ),
             SettingsTab::Clips => (
@@ -95,23 +84,7 @@ impl Library {
         }
     }
 
-    /// A card of an overview page: an icon on a soft tile, a name and what is inside.
-    fn hub_card(
-        &self,
-        id: (&'static str, usize),
-        icon: &'static str,
-        title: &'static str,
-        note: impl Into<SharedString>,
-        goes: Goes,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        self.hub_card_with(id, icon, title, note, cx)
-            .on_click(cx.listener(move |this, _, _, cx| match goes {
-                Goes::Settings(tab) => this.open_settings(tab, cx),
-            }))
-    }
-
-    /// A card without its click, for pages that open something of their own.
+    /// A card: an icon on a soft tile, a name and what is inside.
     pub(super) fn hub_card_with(
         &self,
         id: (&'static str, usize),
@@ -164,27 +137,6 @@ impl Library {
             )
     }
 
-    /// Cards `cols` to a row on a window wide enough, every card the same width.
-    fn hub_grid_cols(&self, cards: Vec<gpui::AnyElement>, cols: usize) -> Div {
-        let per_row = if self.viewport_w >= 860. { cols } else { 1 };
-        let mut grid = div().flex().flex_col().gap(px(16.));
-        let mut cards = cards.into_iter().peekable();
-        while cards.peek().is_some() {
-            let mut row = div().flex().gap(px(16.));
-            let cell = || div().flex_1().flex_basis(px(0.)).min_w_0().flex();
-            let mut n = 0;
-            for card in cards.by_ref().take(per_row) {
-                row = row.child(cell().child(card));
-                n += 1;
-            }
-            for _ in n..per_row {
-                row = row.child(cell());
-            }
-            grid = grid.child(row);
-        }
-        grid
-    }
-
     /// Cards at most `max` to a row.
     pub(super) fn hub_grid_max(&self, cards: Vec<gpui::AnyElement>, max: usize) -> Div {
         let per_row = max.min(if self.viewport_w >= 1180. {
@@ -213,64 +165,4 @@ impl Library {
         grid
     }
 
-
-    pub(super) fn render_settings_hub(&mut self, cx: &mut Context<Self>) -> Div {
-        let update = self.app_update.available.is_some();
-        let mut page = div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(style::page_head(
-                self.nav_title(Nav::Settings),
-                self.tr(
-                    "Set Arkor up the way you use it.",
-                    "Arkor'u kendi kullanımına göre düzenle.",
-                ),
-                None,
-            ));
-        // The parts under what they are about, so each is found by its group.
-        for (g, (en, tr, tabs)) in SettingsTab::GROUPS.into_iter().enumerate() {
-            let mut cards = Vec::new();
-            for &tab in tabs {
-                let ix = SettingsTab::ALL.iter().position(|t| *t == tab).unwrap_or(g);
-                let (title, note) = self.settings_tab_text(tab);
-                cards.push(
-                    self.hub_card(
-                        ("settings-card", ix),
-                        tab.icon(),
-                        title,
-                        note,
-                        Goes::Settings(tab),
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-            page = page.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal::muted())
-                            .child(self.tr(en, tr).to_uppercase()),
-                    )
-                    .child(self.hub_grid_cols(cards, if self.viewport_w >= 1320. { 4 } else { 2 })),
-            );
-        }
-        page.when(update, |d| {
-            d.child(
-                div()
-                    .text_sm()
-                    .text_color(pal::muted())
-                    .child(self.tr(
-                        "A newer Arkor is ready: Arkor updates shows it.",
-                        "Arkor'un yeni sürümü hazır: Arkor güncellemeleri'nde görünür.",
-                    )),
-            )
-        })
-    }
 }

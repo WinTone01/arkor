@@ -70,11 +70,10 @@ fn keyboard_shortcuts_and_console() {
         "Ctrl+Shift+Tab wraps around to the last tab"
     );
 
-    // Esc goes one step up: the area to the game's settings overview, that to the game,
-    // the game to the library.
+    // Esc goes one step up: the settings to the game, the game to the library.
     cx.simulate_keystrokes("escape");
-    assert!(view.read_with(cx, |l, _| l.game_ui.hub), "Esc: the settings overview");
-    cx.simulate_keystrokes("escape escape");
+    assert_eq!(state(cx).1, GameTab::Overview, "Esc: the game's page");
+    cx.simulate_keystrokes("escape");
     assert!(
         matches!(state(cx).0, Some(Selection::Grid)),
         "Esc: back to the library"
@@ -82,7 +81,7 @@ fn keyboard_shortcuts_and_console() {
 
     cx.simulate_keystrokes("ctrl-,");
     assert!(
-        matches!(state(cx).0, Some(Selection::SettingsHome)) && !state(cx).3,
+        matches!(state(cx).0, Some(Selection::Global)) && !state(cx).3,
         "Ctrl+,: Settings"
     );
 
@@ -2525,4 +2524,47 @@ fn owned_store_games_show_grey_in_my_games() {
         cx.notify();
     });
     cx.run_until_parked();
+}
+
+#[test]
+fn a_game_is_chosen_from_its_new_prefix() {
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let home = scratch_home();
+    let prefix = home.path().join("prefix");
+    // Installed as a program, and copied onto the prefix's desktop.
+    for dir in ["Program Files/Owl", "users/steamuser/Desktop/Fox"] {
+        let dir = prefix.join("drive_c").join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        std::fs::write(dir.join(format!("{name}.exe")), "x").unwrap();
+    }
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+        shell::bind_keys(cx);
+    });
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.open(Some("add#manual"));
+        lib
+    });
+    cx.run_until_parked();
+    for running in [true, false] {
+        view.update(cx, |l, cx| {
+            l.add_show_prefix(prefix.clone(), running);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+    assert_eq!(view.read_with(cx, |l, _| l.add_program_count()), 2);
+    // The saves of a game, with the way to name their folder.
+    view.update(cx, |l, cx| {
+        l.open(Some("local:test-game"));
+        l.open_feature_page("saves", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |l, _| l.game_ui.feature), Some("saves"));
 }

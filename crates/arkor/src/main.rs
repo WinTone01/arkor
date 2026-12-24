@@ -11,6 +11,7 @@ usage:
   arkor                                   open the window
   arkor --tray                            start in the system tray (used by autostart)
   arkor --console                         open in console mode (full screen, gamepad)
+  arkor --intro-preview                   replay the desktop opening with your library
   arkor open <global|add|stores|protons|id>
                                           open the window on a page
   arkor nxm <nxm://link>                  install a mod from Nexus Mods (Mod Manager Download)
@@ -24,6 +25,8 @@ usage:
                                           add a game by hand
   arkor add-detected <store:id>           add a game listed by `detect`
   arkor import <prefix> [exe]             list games in a Wine prefix, or add one
+  arkor prefix create <name|folder>       make an empty Wine prefix to put a game into
+  arkor prefix run <name|folder> <file>   run an installer (.exe, .msi) in a prefix
   arkor rename <id> <name>                rename a library game
   arkor remove <id>                       remove a game from the library (files stay)
   arkor launch <id>                       start a game with its profile
@@ -322,6 +325,7 @@ fn main() -> anyhow::Result<()> {
         None => ui::run(None, false),
         Some("--tray") => ui::run(None, true),
         Some("--console") => ui::run(Some("console".into()), false),
+        Some("--intro-preview") => ui::openings::preview(),
         Some("open") => ui::run(Some(arg(&args, 1)?.clone()), false),
         // The browser's "Mod Manager Download" on Nexus Mods: the running Arkor takes it.
         Some("nxm") => {
@@ -363,6 +367,27 @@ fn main() -> anyhow::Result<()> {
         Some("add") => add(&args[1..]),
         Some("add-detected") => add_detected(arg(&args, 1)?),
         Some("import") => import(arg(&args, 1)?, args.get(2)),
+        Some("prefix") => {
+            use arkor_launch::start;
+            let dir = |s: &str| -> anyhow::Result<std::path::PathBuf> {
+                Ok(if s.contains('/') {
+                    std::path::absolute(s)?
+                } else {
+                    arkor_core::Global::load_or_import()?.prefixes_dir().join(s)
+                })
+            };
+            let prefix = dir(arg(&args, 2)?)?;
+            match args.get(1).map(String::as_str) {
+                Some("create") => start::create_prefix(&prefix)?,
+                Some("run") => {
+                    let file = std::path::absolute(arg(&args, 3)?)?;
+                    start::run_in_prefix(&prefix, &file)?;
+                }
+                _ => anyhow::bail!(USAGE),
+            }
+            println!("{}", prefix.join("drive_c").display());
+            Ok(())
+        }
         Some("rename") => {
             let id: GameId = arg(&args, 1)?.parse()?;
             let mut library = Library::load()?;

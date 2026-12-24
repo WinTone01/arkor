@@ -408,8 +408,18 @@ pub fn tab_strip<V: 'static>(
         }))
 }
 
+/// `c` as writing or a small mark on Arkor's surfaces: a dark accent is lifted on the dark
+/// theme and a bright one lowered on the light theme, so it can be read.
+fn readable(c: Hsla) -> Hsla {
+    Hsla {
+        l: if pal::is_light() { c.l.min(0.42) } else { c.l.max(0.7) },
+        ..c
+    }
+}
+
 /// A small rounded tag, e.g. "On" or "Needs AMD".
 pub fn tag(label: impl Into<SharedString>, color: Hsla) -> Div {
+    let color = readable(color);
     div()
         .flex_none()
         .px(px(8.))
@@ -673,6 +683,7 @@ pub fn note(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Di
 
 /// A coloured square holding an icon, as on the design's category cards.
 pub fn icon_tile(name: &str, size: f32, tint: Hsla) -> Div {
+    let mark = readable(tint);
     div()
         .size(px(size))
         .flex_none()
@@ -681,7 +692,7 @@ pub fn icon_tile(name: &str, size: f32, tint: Hsla) -> Div {
         .items_center()
         .justify_center()
         .bg(tint.opacity(if pal::is_light() { 0.14 } else { 0.22 }))
-        .child(icon(name, size * 0.48, tint))
+        .child(icon(name, size * 0.48, mark))
 }
 
 /// A button with an icon before its words.
@@ -757,4 +768,59 @@ pub fn form_field_hint(
 /// A labelled field of a `form_card`.
 pub fn form_field(label: impl Into<SharedString>, field: impl IntoElement) -> Div {
     div().flex().flex_col().gap(px(10.)).child(form_label(label)).child(field)
+}
+
+/// One entry of the list beside a settings page (Settings, a game's settings). `part` is a
+/// category under the entry above it.
+pub fn rail_item(
+    id: impl Into<ElementId>,
+    icon_name: Option<&str>,
+    label: impl Into<SharedString>,
+    on: bool,
+    part: bool,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(10.))
+        .min_h(px(if part { 32. } else { 38. }))
+        .px(px(12.))
+        .when(part, |d| d.ml(px(19.)))
+        .rounded(px(if part { 8. } else { 10. }))
+        .cursor_pointer()
+        .text_sm()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .when(on, |d| d.bg(pal::accent_soft()).text_color(pal::accent_light()))
+        .when(!on, |d| {
+            d.text_color(if part { pal::muted() } else { pal::text_soft() })
+                .hover(|h| h.bg(pal::raised()).text_color(pal::text()))
+        })
+        .children(icon_name.map(|n| {
+            icon(n, 16., if on { pal::accent_light() } else { pal::muted() })
+        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                // A category's full name, on two lines when it is long.
+                .when(part, |d| d.py(px(6.)))
+                .when(!part, |d| d.truncate())
+                .child(label.into()),
+        )
+}
+
+/// A page with its list of parts on the left.
+pub fn with_rail(rail: Div, page: Div) -> Div {
+    // The page around lays its children out in a column: the row goes inside one.
+    div().child(
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(28.))
+            .child(rail)
+            .child(page.flex_1().min_w_0()),
+    )
 }

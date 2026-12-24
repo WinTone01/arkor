@@ -27,6 +27,13 @@ pub(super) enum AddTab {
     Launcher,
 }
 
+/// What Arkor does in the prefix of a game that is not added yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Working {
+    Creating,
+    Installing,
+}
+
 #[derive(Default)]
 pub(super) struct AddState {
     pub(super) tab: AddTab,
@@ -42,6 +49,10 @@ pub(super) struct AddState {
     candidates: Vec<Candidate>,
     scanning: bool,
     error: Option<String>,
+    /// What runs in the new game's prefix now: it is being made, or an installer.
+    working: Option<Working>,
+    /// The programs found in the new game's prefix, to choose the game from.
+    programs: Option<Vec<Candidate>>,
     /// Found games the user switched off (by their place in `detected`).
     skip: std::collections::HashSet<usize>,
 }
@@ -150,6 +161,186 @@ impl Library {
         }
         new.args = arkor_core::profile::shell_words(&args);
         self.add_to_library(new, cx);
+    }
+
+    /// The prefix of the game being added: the chosen one, or a new folder called after it.
+    fn add_prefix_dir(&self, installer: Option<&std::path::Path>, cx: &mut Context<Self>) -> PathBuf {
+        if let Some(p) = &self.add.prefix {
+            return p.clone();
+        }
+        let typed = self.field_text("add-name", cx).unwrap_or_default();
+        let name = if !typed.trim().is_empty() {
+            typed
+        } else {
+            // `Setup.exe` says nothing: its folder usually does.
+            self.add
+                .exe
+                .as_deref()
+                .or(installer)
+                .map(prefix::suggested_name)
+                .unwrap_or_default()
+        };
+        start::new_prefix_dir(&self.global.prefixes_dir(), &name)
+    }
+
+    /// Makes the game's prefix before there is a game in it, or runs an installer in it (which
+    /// makes it, too), then looks for the programs there.
+    fn add_work(&mut self, installer: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.add.working.is_some() {
+            return;
+        }
+        let dir = self.add_prefix_dir(installer.as_deref(), cx);
+        self.add.working = Some(if installer.is_some() {
+            Working::Installing
+        } else {
+            Working::Creating
+        });
+        self.add.error = None;
+        self.add.prefix = Some(dir.clone());
+        cx.notify();
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let result = bg
+                .spawn(async move {
+                    match &installer {
+                        // How it ended says little (many installers end with an odd code).
+                        Some(file) => start::run_in_prefix(&at, file).map(|_| ())?,
+                        None => start::create_prefix(&at)?,
+                    }
+                    anyhow::Ok(prefix::find_executables(&at))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Another game is being added meanwhile.
+                if this.add.prefix.as_ref() != Some(&dir) {
+                    return;
+                }
+                let installing = this.add.working.take() == Some(Working::Installing);
+                match result {
+                    Ok(found) => {
+                        this.add.programs = (installing || !found.is_empty()).then_some(found);
+                        this.status = Some(
+                            if installing {
+                                this.tr(
+                                    "The installer ended: choose the game's program",
+                                    "Yükleyici kapandı: oyunun programını seç",
+                                )
+                            } else {
+                                this.tr("The prefix is ready", "Prefix hazır")
+                            }
+                            .into(),
+                        );
+                    }
+                    Err(e) => {
+                        this.add.error = Some(this.plain_error(&format!("{e:#}")));
+                        // Nothing was made: the next try starts afresh.
+                        if !dir.join("drive_c").is_dir() {
+                            this.add.prefix = None;
+                            let _ = std::fs::remove_dir(&dir);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Looks for programs in the prefix again (a game was copied into it).
+    fn add_find_programs(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.add.prefix.clone() else {
+            return;
+        };
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let found = bg.spawn(async move { prefix::find_executables(&at) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.add.prefix.as_ref() == Some(&dir) {
+                    this.add.programs = Some(found);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// As after an installer ran in `prefix` (or while one does).
+    #[cfg(test)]
+    pub(super) fn add_show_prefix(&mut self, prefix: PathBuf, running: bool) {
+        self.add.programs = Some(prefix::find_executables(&prefix));
+        self.add.prefix = Some(prefix);
+        self.add.working = running.then_some(Working::Installing);
+    }
+
+    #[cfg(test)]
+    pub(super) fn add_program_count(&self) -> usize {
+        self.add.programs.as_ref().map_or(0, Vec::len)
+    }
+
+    /// The programs in the new game's prefix, one to choose.
+    fn render_add_programs(&self, cx: &mut Context<Self>) -> Option<Div> {
+        use super::style::{self, pal};
+        let found = self.add.programs.as_ref()?;
+        let root = self.add.prefix.clone()?;
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(style::form_label(self.tr(
+                "Programs in the prefix",
+                "Prefix'teki programlar",
+            )));
+        if found.is_empty() {
+            return Some(list.child(widgets::label(self.tr(
+                "No game program there yet. Copy the game into the prefix or run its installer, then search again.",
+                "Henüz bir oyun programı yok. Oyunu prefix'in içine kopyala ya da yükleyicisini çalıştır, sonra yeniden ara.",
+            ))));
+        }
+        for (ix, c) in found.iter().take(12).enumerate() {
+            let on = self.add.exe.as_ref() == Some(&c.path);
+            let exe = c.path.clone();
+            let place = c
+                .path
+                .strip_prefix(root.join("drive_c"))
+                .unwrap_or(&c.path)
+                .display()
+                .to_string();
+            list = list.child(
+                div()
+                    .id(("add-program", ix))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .when(on, |d| d.bg(pal::accent_soft()))
+                    .hover(|s| s.bg(ROW_HOVER()))
+                    .child(style::icon(
+                        if on { "circle-check" } else { "play" },
+                        16.,
+                        if on { pal::accent_light() } else { pal::muted() },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().child(prefix::suggested_name(&c.path)))
+                            .child(div().truncate().child(widgets::label(place))),
+                    )
+                    .when(c.size > 0, |d| {
+                        d.child(widgets::label(prefix::human_size(c.size)))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.add.exe = Some(exe.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(list)
     }
 
     fn detect_games(&mut self, cx: &mut Context<Self>) {
@@ -315,47 +506,125 @@ impl Library {
             .into_any_element(),
         ];
         if !state.kind_linux {
+            let there = state
+                .prefix
+                .as_ref()
+                .is_some_and(|p| p.join("drive_c").is_dir());
+            let working = state.working;
+            let mut buttons = div().flex().flex_wrap().justify_end().gap_2();
+            if working.is_some() {
+                buttons = buttons.child(self.loading_inline(if working == Some(Working::Creating) {
+                    self.tr("Making the prefix…", "Prefix oluşturuluyor…")
+                } else {
+                    self.tr("The installer is running…", "Yükleyici çalışıyor…")
+                }));
+            } else {
+                if there {
+                    buttons = buttons
+                        .child(
+                            style::button(
+                                "add-prefix-open",
+                                self.tr("Open its folder", "Klasörünü aç"),
+                                false,
+                            )
+                            .child(style::icon("folder-open", 13., pal::muted()))
+                            .on_click(cx.listener(|this, _, _, _| {
+                                if let Some(p) = &this.add.prefix {
+                                    let _ = std::process::Command::new("xdg-open")
+                                        .arg(p.join("drive_c"))
+                                        .spawn();
+                                }
+                            })),
+                        )
+                        .child(
+                            style::button(
+                                "add-prefix-search",
+                                self.tr("Find programs", "Programları bul"),
+                                false,
+                            )
+                            .child(style::icon("search", 13., pal::muted()))
+                            .on_click(cx.listener(|this, _, _, cx| this.add_find_programs(cx))),
+                        );
+                } else {
+                    buttons = buttons.child(
+                        style::icon_label_button(
+                            "add-prefix-create",
+                            "plus",
+                            self.tr("Create prefix", "Prefix oluştur"),
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.add_work(None, cx))),
+                    );
+                }
+                buttons = buttons.child(
+                    style::go_button("add-prefix", self.tr("Use existing", "Mevcut olanı kullan"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let title = this.tr("Choose a Wine prefix", "Bir Wine prefix seç");
+                            this.prompt_path(true, title, cx, |this, path, cx| {
+                                this.add.prefix = Some(prefix::resolve(&path).unwrap_or(path));
+                                this.add_find_programs(cx);
+                            });
+                        })),
+                );
+                if state.prefix.is_some() {
+                    buttons = buttons.child(
+                        style::button("add-prefix-default", self.tr("Default", "Varsayılan"), false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add.prefix = None;
+                                this.add.programs = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
             rows.push(
                 style::row(
-                    self.tr("Wine prefix", "Wine prefix"),
-                    prefix_text,
+                    self.tr("Wine prefix (the game's Windows folder)", "Wine prefix (oyunun Windows klasörü)"),
+                    if there || state.prefix.is_some() {
+                        prefix_text
+                    } else {
+                        self.tr(
+                            "Made by itself at the first start. To put the game's files into it, create it now.",
+                            "İlk açılışta kendiliğinden oluşur. Oyun dosyalarını içine koyacaksan şimdi oluştur.",
+                        )
+                        .to_string()
+                    },
+                    None,
+                )
+                .child(buttons.flex_none())
+                .into_any_element(),
+            );
+            rows.push(
+                style::row(
+                    self.tr("Run an installer", "Yükleyici çalıştır"),
+                    self.tr(
+                        "If you have the game's setup file (setup.exe, .msi), run it here first. The installed program can then be chosen below.",
+                        "Elinde oyunun kurulum dosyası (setup.exe, .msi) varsa önce onu çalıştır. Kurulan programı sonra aşağıdan seçersin.",
+                    ),
                     Some(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                style::go_button(
-                                    "add-prefix",
-                                    self.tr("Use existing", "Mevcut olanı kullan"),
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let title =
-                                        this.tr("Choose a Wine prefix", "Bir Wine prefix seç");
-                                    this.prompt_path(true, title, cx, |this, path, _| {
-                                        this.add.prefix =
-                                            Some(prefix::resolve(&path).unwrap_or(path))
-                                    });
-                                })),
-                            )
-                            .when(state.prefix.is_some(), |d| {
-                                d.child(
-                                    style::button(
-                                        "add-prefix-default",
-                                        self.tr("Default", "Varsayılan"),
-                                        false,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.add.prefix = None;
-                                        cx.notify();
-                                    })),
-                                )
-                            })
-                            .into_any_element(),
+                        style::go_button(
+                            "add-run-installer",
+                            self.tr("Choose the installer", "Yükleyiciyi seç"),
+                        )
+                        .when(working.is_some(), |b| b.opacity(0.45))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.add.working.is_some() {
+                                return;
+                            }
+                            let title = this.tr("Choose the installer", "Yükleyiciyi seç");
+                            this.prompt_path(false, title, cx, |this, path, cx| {
+                                this.add_work(Some(path), cx)
+                            });
+                        }))
+                        .into_any_element(),
                     ),
                 )
                 .into_any_element(),
             );
         }
+        let programs = (!state.kind_linux)
+            .then(|| self.render_add_programs(cx))
+            .flatten();
         let line = pal::glass_spec().border;
         let manual = style::form_card()
             .child(style::form_field(
@@ -382,6 +651,7 @@ impl Library {
             .child(div().flex().flex_col().children(rows.into_iter().map(|r| {
                 div().border_t_1().border_color(line).child(r)
             })))
+            .children(programs)
             .child(div().flex().child(if state.exe.is_some() {
                 style::icon_label_button(
                     "add-confirm",
@@ -416,6 +686,7 @@ impl Library {
                 arkor_core::Store::Local if !self.store_name(&d.game.id).is_empty() => {
                     self.store_name(&d.game.id)
                 }
+                arkor_core::Store::Steam => "Steam".to_string(),
                 _ => format!("{} · {}", d.game.id.store.as_str(), d.game.id.id),
             };
             let art = (d.game.id.store == arkor_core::Store::Steam)
@@ -511,7 +782,7 @@ impl Library {
             ));
         }
         for e in &state.detect_errors {
-            found = found.child(widgets::label(format!("⚠ {e}")));
+            found = found.child(widgets::label(format!("⚠ {}", self.plain_error(&e.to_string()))));
         }
         found = found.child(
             div()
@@ -686,8 +957,8 @@ impl Library {
             AddTab::Manual => {
                 title = self.tr("Add by hand", "Elle ekle");
                 note = self.tr(
-                    "The file you choose tells Arkor how to start the game.",
-                    "Dosya seçtiğinde Arkor oyunu nasıl başlatacağını belirler.",
+                    "Choose the game's program. No program yet? Create its prefix or run its installer first.",
+                    "Oyunun programını seç. Henüz programı yoksa önce prefix'ini oluştur ya da yükleyicisini çalıştır.",
                 );
             }
             AddTab::Prefix => title = self.tr("Windows folder", "Windows klasörü"),
@@ -725,8 +996,8 @@ impl Library {
             AddTab::Manual => (
                 self.tr("Add from a file", "Dosyadan ekle"),
                 self.tr(
-                    "Choose the game's program file yourself.",
-                    "Oyunun program dosyasını kendin seç.",
+                    "Choose the game's program, make a prefix for it or run its installer.",
+                    "Oyunun programını seç, ona prefix oluştur ya da yükleyicisini çalıştır.",
                 ),
             ),
             AddTab::Prefix => (
@@ -766,8 +1037,11 @@ impl Library {
         let found = self
             .add
             .detected
-            .as_ref()
-            .map_or(0, |d| d.len());
+            .iter()
+            .flatten()
+            // Those in the library already are not offered.
+            .filter(|d| !self.library.has_origin(&d.game.id.to_string()))
+            .count();
         let searching = self.add.detecting;
         let (find_title, _) = self.add_way_text(AddTab::Found);
         let find_note: SharedString = if searching {

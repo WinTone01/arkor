@@ -135,10 +135,7 @@ impl Library {
             Nav::Backups => self.selection == Some(Selection::Backups),
             Nav::Protons => self.selection == Some(Selection::Protons),
             Nav::Overlay => self.selection == Some(Selection::Global) && self.global_hud_tab,
-            Nav::Settings => {
-                self.selection == Some(Selection::SettingsHome)
-                    || (self.selection == Some(Selection::Global) && !self.global_hud_tab)
-            }
+            Nav::Settings => self.selection == Some(Selection::Global) && !self.global_hud_tab,
             _ => false,
         }
     }
@@ -161,8 +158,8 @@ impl Library {
             Nav::Downloads => Selection::Downloads,
             Nav::System => Selection::System,
             Nav::Backups => Selection::Backups,
-            Nav::Settings => Selection::SettingsHome,
-            Nav::Overlay => Selection::Global,
+            // Settings open on the part looked at last.
+            Nav::Settings | Nav::Overlay => Selection::Global,
         };
         if nav == Nav::Library {
             self.apply_filter();
@@ -659,9 +656,7 @@ impl Library {
                 .map(|g| g.name.clone().into())
                 .unwrap_or_default();
             // On the game's page its own Play is in the banner; in its settings, Play here.
-            let on_page = !self.game_ui.hub
-                && !self.game_ui.settings
-                && self.game_tab == super::features::GameTab::Overview
+            let on_page = self.game_tab == super::features::GameTab::Overview
                 && self.feature_query.trim().is_empty();
             // In its settings: "← <game> › Game settings", back to the game's page.
             let (back_label, here): (SharedString, SharedString) = if on_page {
@@ -691,7 +686,7 @@ impl Library {
                             if on_page {
                                 this.go(Nav::Library, cx)
                             } else {
-                                this.open_game_hub(false, cx)
+                                this.open_game_page(cx)
                             }
                         })),
                 )
@@ -860,9 +855,8 @@ impl Library {
             cx,
             move |this, text| {
                 this.page_query.insert(page, text.to_string());
-                // Typed on the emulators' overview: show the list of emulators.
+                // Typed on another part of the Emulators page: show the list of emulators.
                 if page == "emulators" && !text.trim().is_empty() {
-                    this.emu.open = true;
                     this.emu.page = 0;
                 }
             },
@@ -1093,8 +1087,8 @@ impl Render for Library {
                 if this.close_shop_windows(cx) {
                     return;
                 }
-                // One step up: a library page back to the games, a game's settings area
-                // back to its settings overview, that back to the game, the game to the library.
+                // One step up: a library page back to the games, a game's settings to the game,
+                // the game to the library.
                 if this.lib.panel.is_some() || this.lib.sort_open {
                     this.lib.panel = None;
                     this.lib.sort_open = false;
@@ -1102,17 +1096,15 @@ impl Render for Library {
                     return;
                 }
                 if matches!(this.selection, Some(Selection::Game(_))) {
-                    let in_area = this.game_ui.settings
-                        || this.game_tab != super::features::GameTab::Overview
-                        || !this.feature_query.trim().is_empty();
-                    if in_area {
-                        // Back where it was opened from: the game's page or its settings.
-                        let from_page = this.game_ui.from_page;
-                        this.open_game_hub(!from_page, cx);
+                    // A setting's own page goes back to its category first.
+                    if this.game_ui.feature.take().is_some() {
+                        cx.notify();
                         return;
                     }
-                    if this.game_ui.hub {
-                        this.open_game_hub(false, cx);
+                    if this.game_tab != super::features::GameTab::Overview
+                        || !this.feature_query.trim().is_empty()
+                    {
+                        this.open_game_page(cx);
                         return;
                     }
                 }

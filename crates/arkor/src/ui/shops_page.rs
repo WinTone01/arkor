@@ -280,12 +280,7 @@ impl Library {
 
     /// One store on the All page: who is logged in, or the way to log in.
     pub(super) fn account_card(&mut self, shop: Shop, cx: &mut Context<Self>) -> Div {
-        let ended = self
-            .shops
-            .errors
-            .get(&shop)
-            .is_some_and(|e| super::shops::login_ended(e));
-        let logged_in = self.shops.logged_in(shop) && !ended;
+        let logged_in = self.shop_ready(shop);
         style::card()
             .flex_1()
             .min_w_0()
@@ -309,19 +304,114 @@ impl Library {
             })
     }
 
+    /// Logged in, and the store still takes the login.
+    fn shop_ready(&self, shop: Shop) -> bool {
+        let ended = self
+            .shops
+            .errors
+            .get(&shop)
+            .is_some_and(|e| super::shops::login_ended(e));
+        self.shops.logged_in(shop) && !ended
+    }
+
+    /// A store in the strip over My games: small, and all of it one button (read the games
+    /// again, or log in), so its words have the room.
+    fn strip_card(&self, shop: Shop, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let ready = self.shop_ready(shop);
+        let busy = self.shops.refreshing.contains(&shop);
+        let error = self.shops.errors.get(&shop).map(|e| self.shop_error(e));
+        let (line, color) = if busy {
+            (self.tr("Reading your games…", "Oyunların okunuyor…").to_string(), pal::muted())
+        } else if !ready {
+            let known = self.shops.logged_in(shop);
+            (
+                if known {
+                    self.tr("Log in again", "Yeniden giriş yap")
+                } else {
+                    self.tr("Log in", "Giriş yap")
+                }
+                .to_string(),
+                if known { pal::warning() } else { pal::accent_light() },
+            )
+        } else if error.is_some() {
+            (
+                self.tr("Not read: try again", "Okunamadı: yeniden dene").to_string(),
+                pal::warning(),
+            )
+        } else {
+            let n = self.shops.owned(shop).len();
+            (format!("{n} {}", self.tr("games", "oyun")), pal::muted())
+        };
+        // The whole story: what went wrong, or whose account it is.
+        let tip: gpui::SharedString = match (error, self.shops.account(shop)) {
+            (Some(e), _) => e.into(),
+            (None, Some(name)) if ready => format!(
+                "{name} · {}",
+                self.tr("click to read the games again", "oyunları yeniden okumak için tıkla")
+            )
+            .into(),
+            _ if ready => self
+                .tr("Click to read the games again", "Oyunları yeniden okumak için tıkla")
+                .into(),
+            _ => format!("{}: {}", shop.name(), self.tr("log in", "giriş yap")).into(),
+        };
+        style::card()
+            .id(("store-strip", shop as usize))
+            .w_full()
+            .min_w_0()
+            .px(px(12.))
+            .py(px(9.))
+            .flex()
+            .items_center()
+            .gap(px(11.))
+            .cursor_pointer()
+            .hover(|s| s.border_color(pal::accent().opacity(0.55)))
+            .child(shop_mark(shop, 30.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(shop.name()),
+                    )
+                    .child(div().truncate().text_xs().text_color(color).child(line)),
+            )
+            .child(
+                style::icon(
+                    if ready { "refresh-cw" } else { "chevron-right" },
+                    14.,
+                    pal::faint(),
+                )
+                .when(busy, |d| d.opacity(0.4)),
+            )
+            .tooltip(move |_, cx| widgets::tip(tip.clone(), cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if ready {
+                    this.shops_refresh(shop, cx)
+                } else {
+                    this.shop_login(shop, cx)
+                }
+            }))
+    }
+
     /// My games' store accounts: each store's square mark, who is logged in and how many
     /// games, or the way to log in.
     pub(super) fn store_strip(&mut self, cx: &mut Context<Self>) -> Div {
-        let wide = self.viewport_w >= 1180.;
         let mut grid = div().flex().flex_wrap().gap(px(12.));
         for shop in Shop::ALL {
             grid = grid.child(
                 div()
                     .flex_1()
                     .flex_basis(px(0.))
-                    .min_w(px(if wide { 200. } else { 260. }))
+                    .min_w(px(170.))
                     .flex()
-                    .child(self.account_card(shop, cx).flex_1()),
+                    .child(self.strip_card(shop, cx)),
             );
         }
         grid
@@ -1396,7 +1486,7 @@ impl Library {
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal::faint())
-                .child(text.to_uppercase())
+                .child(text)
         };
         // ---- Left: the choices ----
         let mut choices = div().flex_1().min_w_0().flex().flex_col().gap_5();

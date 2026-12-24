@@ -50,6 +50,7 @@ impl Library {
         if let Some(c) = info::cached(&game.id) {
             self.info.known.insert(game.id.clone(), Ok(c.clone()));
             if let Some(i) = c {
+                self.info_translate(&game.id, cx);
                 self.info_pictures(&game.id, i, cx);
             }
             return;
@@ -65,8 +66,34 @@ impl Library {
                 if let Ok(Some(i)) = &found {
                     this.info_pictures(&id, i.clone(), cx);
                 }
-                this.info.known.insert(id, found);
+                this.info.known.insert(id.clone(), found);
+                this.info_translate(&id, cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// In Turkish: asks Steam for the description in Turkish, once (it is kept with the rest).
+    fn info_translate(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.global.language != arkor_core::Language::Tr
+            || !matches!(self.info.known.get(id), Some(Ok(Some(i))) if i.wants_turkish())
+        {
+            return;
+        }
+        let bg = cx.background_executor().clone();
+        let id = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let key = id.clone();
+            let found = bg.spawn(async move { info::add_turkish(&key) }).await;
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(Some(i)) => {
+                    this.info.known.insert(id, Ok(Some(i)));
+                    cx.notify();
+                }
+                Ok(None) => {}
+                // The English text stays; asked again the next time Arkor runs.
+                Err(e) => eprintln!("arkor: the Turkish description of {id}: {e:#}"),
             });
         })
         .detach();
@@ -97,6 +124,46 @@ impl Library {
         }
         self.edit_entry(|g| g.status = status);
         cx.notify();
+    }
+
+    /// A genre or way of playing, as the stores name them, in the user's language.
+    pub(super) fn genre_name(&self, name: &str) -> String {
+        let tr = match name.to_lowercase().as_str() {
+            "action" => "Aksiyon",
+            "adventure" => "Macera",
+            "casual" => "Gündelik",
+            "early access" => "Erken erişim",
+            "free to play" => "Ücretsiz",
+            "indie" => "Bağımsız",
+            "massively multiplayer" => "Devasa çok oyunculu",
+            "racing" => "Yarış",
+            "rpg" | "role-playing (rpg)" => "Rol yapma",
+            "simulation" | "simulator" => "Simülasyon",
+            "sports" | "sport" => "Spor",
+            "strategy" => "Strateji",
+            "puzzle" => "Bulmaca",
+            "fighting" => "Dövüş",
+            "shooter" => "Nişancı",
+            "single-player" | "single player" => "Tek kişilik",
+            "multi-player" | "multiplayer" => "Çok oyunculu",
+            "co-op" | "co-operative" => "Eşli",
+            "online co-op" => "Çevrimiçi eşli",
+            "online pvp" => "Çevrimiçi PvP",
+            _ => return name.to_string(),
+        };
+        if self.global.language == arkor_core::Language::Tr {
+            tr.to_string()
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// Steam's "11 May, 2023" with the month in the user's language; others as they are.
+    fn release_date(&self, date: &str) -> String {
+        if self.global.language != arkor_core::Language::Tr {
+            return date.to_string();
+        }
+        turkish_date(date).unwrap_or_else(|| date.to_string())
     }
 
     /// The genres and ways of playing known for a game.
@@ -379,19 +446,21 @@ impl Library {
             return (Some(progress), about);
         };
         let mut card = widgets::section(self.tr("About the game", "Oyun hakkında"));
-        if !i.description.is_empty() {
+        let description = i.description_in(self.global.language);
+        if !description.is_empty() {
             card = card.child(
                 div()
                     .text_sm()
                     .text_color(pal::muted())
-                    .child(i.description.clone()),
+                    .child(description.to_string()),
             );
         }
         let mut tags = div().flex().flex_wrap().gap_1p5();
         for g in i.genres.iter().chain(&i.modes) {
-            tags = tags.child(style::tag(g.clone(), pal::accent_light()));
+            tags = tags.child(style::tag(self.genre_name(g), pal::accent_light()));
         }
-        for a in &i.ages {
+        // One age rating is enough: Europe's, or the first there is.
+        if let Some(a) = i.ages.iter().find(|a| a.starts_with("PEGI")).or(i.ages.first()) {
             tags = tags.child(style::tag(a.clone(), pal::muted()));
         }
         card = card.child(tags);
@@ -403,7 +472,7 @@ impl Library {
             ));
         }
         if !i.release.is_empty() {
-            facts.push((self.tr("Released", "Çıkış").into(), i.release.clone()));
+            facts.push((self.tr("Released", "Çıkış").into(), self.release_date(&i.release)));
         }
         if let Some(s) = i.score {
             facts.push((
@@ -453,7 +522,15 @@ impl Library {
             facts.push((self.tr("Time to beat", "Bitirme süresi").into(), text));
         }
         for (k, v) in facts {
-            card = card.child(widgets::setting_row(k, v, div()));
+            card = card.child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(16.))
+                    .text_sm()
+                    .child(div().w(px(120.)).flex_none().text_color(pal::muted()).child(k))
+                    .child(div().flex_1().min_w_0().text_color(pal::text()).child(v)),
+            );
         }
         // PCGamingWiki: fixes, settings and what the PC version offers.
         let wiki = format!(
@@ -539,69 +616,89 @@ impl Library {
         (Some(progress), Some(card))
     }
 
-    /// Settings → Integrations: game information and the user's IGDB application.
-    pub(super) fn render_info_settings(&mut self, cx: &mut Context<Self>) -> Div {
+    /// Settings → Connections: looking games up, and the user's IGDB application.
+    pub(super) fn info_rows(&mut self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let on = !self.global.no_game_info;
-        let mut card = widgets::section(self.tr("Game information", "Oyun bilgileri"));
-        card = card.child(widgets::setting_row(
-            self.tr("Look games up", "Oyunları araştır"),
-            self.tr(
-                "Description, genres, age ratings, screenshots and trailers on the game page, from Steam's store (and VNDB for visual novels). Only the game's name is sent.",
-                "Oyun sayfasında açıklama, türler, yaş sınırları, ekran görüntüleri ve fragmanlar; Steam mağazasından (görsel romanlar için VNDB). Yalnızca oyunun adı gönderilir.",
-            ),
-            widgets::switch(on)
-                .id("game-info")
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.global.no_game_info = on;
-                    this.save();
-                    cx.notify();
-                })),
-        ));
+        let mut rows = vec![
+            style::row(
+                self.tr("Look games up", "Oyunları araştır"),
+                self.tr(
+                    "Descriptions, genres, screenshots and trailers from Steam's store. Only the game's name is sent.",
+                    "Açıklama, tür, ekran görüntüsü ve fragmanlar Steam mağazasından gelir. Yalnızca oyunun adı gönderilir.",
+                ),
+                Some(
+                    widgets::switch(on)
+                        .id("game-info")
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.global.no_game_info = on;
+                            this.save();
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        ];
         if !on {
-            return card;
+            return rows;
         }
         let has_igdb = self
             .info_igdb
             .unwrap_or_else(|| info::igdb_account().is_some());
         self.info_igdb = Some(has_igdb);
         if has_igdb {
-            return card.child(widgets::setting_row(
-                "IGDB",
-                self.tr(
-                    "Your Twitch application is used first.",
-                    "Önce senin Twitch uygulaman kullanılır.",
-                ),
-                style::button("igdb-out", self.tr("Forget", "Unut"), false).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        info::igdb_logout();
-                        this.info_igdb = Some(false);
-                        cx.notify();
-                    },
-                )),
-            ));
+            rows.push(
+                style::row(
+                    "IGDB",
+                    self.tr(
+                        "Connected: your Twitch application is asked first.",
+                        "Bağlı: önce senin Twitch uygulamana sorulur.",
+                    ),
+                    Some(
+                        style::button("igdb-out", self.tr("Forget", "Unut"), false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                info::igdb_logout();
+                                this.info_igdb = Some(false);
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
+            );
+            return rows;
         }
         let id = self.field("igdb-id", |_| String::new(), "Client ID", cx, |_, _| {});
         let secret = self.secret_field("igdb-secret", "Client secret", cx);
-        card.child(widgets::setting_row(
-            self.tr("IGDB (optional)", "IGDB (isteğe bağlı)"),
-            self.tr(
-                "More games, and age ratings of every country: create an application at dev.twitch.tv/console and enter its ID and secret (kept encrypted).",
-                "Daha çok oyun ve her ülkenin yaş sınırları: dev.twitch.tv/console'da bir uygulama oluştur, kimliğini ve gizli anahtarını gir (şifreli saklanır).",
-            ),
+        rows.push(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .w(px(300.))
-                .child(id)
-                .child(secret)
-                .child(
-                    style::button("igdb-save", self.tr("Save", "Kaydet"), true).on_click(
-                        cx.listener(|this, _, _, cx| this.igdb_save(cx)),
+                .pb(px(14.))
+                .child(style::row(
+                    self.tr("IGDB (optional)", "IGDB (isteğe bağlı)"),
+                    self.tr(
+                        "Knows more games. Create an application at dev.twitch.tv/console and enter its ID and secret (kept encrypted).",
+                        "Daha çok oyun tanır. dev.twitch.tv/console'da bir uygulama oluştur, kimliğini ve gizli anahtarını gir (şifreli saklanır).",
                     ),
-                ),
-        ))
+                    None,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(div().flex_1().min_w_0().child(id))
+                        .child(div().flex_1().min_w_0().child(secret))
+                        .child(
+                            style::button("igdb-save", self.tr("Save", "Kaydet"), true)
+                                .on_click(cx.listener(|this, _, _, cx| this.igdb_save(cx))),
+                        ),
+                )
+                .into_any_element(),
+        );
+        rows
     }
 
     /// Brings Sunshine's list in line with the library (in the background).
@@ -661,4 +758,38 @@ fn open_picture(target: &str, trailer: bool) {
         return;
     }
     let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+}
+
+/// "11 May, 2023" as "11 Mayıs 2023".
+fn turkish_date(date: &str) -> Option<String> {
+    let mut parts = date.split_whitespace();
+    let (day, month, year) = (parts.next()?, parts.next()?, parts.next()?);
+    let day: u8 = day.parse().ok()?;
+    let year: u16 = year.parse().ok()?;
+    let month = match month.trim_end_matches(',') {
+        "Jan" => "Ocak",
+        "Feb" => "Şubat",
+        "Mar" => "Mart",
+        "Apr" => "Nisan",
+        "May" => "Mayıs",
+        "Jun" => "Haziran",
+        "Jul" => "Temmuz",
+        "Aug" => "Ağustos",
+        "Sep" => "Eylül",
+        "Oct" => "Ekim",
+        "Nov" => "Kasım",
+        "Dec" => "Aralık",
+        _ => return None,
+    };
+    parts.next().is_none().then(|| format!("{day} {month} {year}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dates_are_said_in_turkish() {
+        assert_eq!(super::turkish_date("11 May, 2023").as_deref(), Some("11 Mayıs 2023"));
+        assert_eq!(super::turkish_date("Coming soon"), None);
+        assert_eq!(super::turkish_date("2023"), None);
+    }
 }

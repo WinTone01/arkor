@@ -35,7 +35,6 @@ pub(super) enum Kind {
 pub(super) enum DlTab {
     #[default]
     Downloads,
-    Queue,
     Updates,
     Tools,
     Storage,
@@ -585,8 +584,8 @@ impl Library {
             style::row(
                 self.tr("Check automatically", "Otomatik denetle"),
                 self.tr(
-                    "Look for updates when Arkor opens (how often: Settings → General).",
-                    "Arkor açıldığında güncellemeleri ara (ne sıklıkla: Ayarlar → Genel).",
+                    "Look for updates when Arkor opens (how often: Settings → Arkor updates).",
+                    "Arkor açıldığında güncellemeleri ara (ne sıklıkla: Ayarlar → Arkor güncellemeleri).",
                 ),
                 Some(
                     div()
@@ -769,13 +768,12 @@ impl Library {
             .filter(|i| !progress::running(&i.key))
             .count();
         let tab = self.downloads.tab;
-        let tabs: [(DlTab, &'static str, Option<usize>); 5] = [
+        let tabs: [(DlTab, &'static str, Option<usize>); 4] = [
             (
                 DlTab::Downloads,
                 self.tr("Downloads", "İndirmeler"),
-                Some(active.len()).filter(|n| *n > 0),
+                Some(active.len() + waiting).filter(|n| *n > 0),
             ),
-            (DlTab::Queue, self.tr("Queue", "Sıra"), Some(waiting).filter(|n| *n > 0)),
             (
                 DlTab::Updates,
                 self.tr("Updates", "Güncellemeler"),
@@ -813,7 +811,7 @@ impl Library {
             None,
         );
         let body = match tab {
-            DlTab::Downloads => self.downloads_overview(cx).child(
+            DlTab::Downloads => self.downloads_now(cx).child(
                 div().flex().child(
                     style::icon_label_button(
                         "dl-location",
@@ -827,7 +825,6 @@ impl Library {
                     })),
                 ),
             ),
-            DlTab::Queue => self.downloads_queue_tab(cx),
             DlTab::Updates => div()
                 .flex()
                 .flex_col()

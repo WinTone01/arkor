@@ -54,7 +54,7 @@ impl GameTab {
             GameTab::Hud => "layout-grid",
             GameTab::Runtime => "settings-2",
             GameTab::Launch => "play",
-            GameTab::Mods => "plus",
+            GameTab::Mods => "layers",
             GameTab::Help => "circle-question-mark",
         }
     }
@@ -70,21 +70,6 @@ impl GameTab {
             GameTab::Launch => lib.tr("Launch", "Başlatma"),
             GameTab::Mods => lib.tr("Mods", "Modlar"),
             GameTab::Help => lib.tr("Help", "Yardım"),
-        }
-    }
-
-    /// What is in the area, in a few words (on its card).
-    pub(super) fn short(self, lib: &Library) -> &'static str {
-        match self {
-            GameTab::Overview => lib.tr("Quick settings, how it starts", "Hızlı ayarlar ve nasıl başladığı"),
-            GameTab::Game => lib.tr("Saves, cover and shortcuts", "Kayıtlar, kapak ve kısayollar"),
-            GameTab::Smooth => lib.tr("Upscaling, frame generation, latency", "Ölçekleme, kare üretimi, gecikme"),
-            GameTab::Picture => lib.tr("Screen, HDR, sharpness and colour", "Ekran, HDR, keskinlik ve renk"),
-            GameTab::Hud => lib.tr("Frame rate, temperature and usage", "Kare hızı, sıcaklık ve kullanım"),
-            GameTab::Runtime => lib.tr("Proton, fixes, graphics card, gamepad", "Proton, düzeltmeler, ekran kartı, kol"),
-            GameTab::Launch => lib.tr("Options, commands and presets", "Seçenekler, komutlar ve şablonlar"),
-            GameTab::Mods => lib.tr("Install and order add-ons", "Eklentileri kur ve sırala"),
-            GameTab::Help => lib.tr("Look into a game that won't start", "Açılmayan oyunu incele"),
         }
     }
 
@@ -136,7 +121,7 @@ impl GameTab {
             "overview" | "general" => GameTab::Overview,
             "game" | "details" | "files" | "cover" => GameTab::Game,
             "launch" => GameTab::Launch,
-            "runtime" | "compatibility" | "wine" | "proton" => GameTab::Runtime,
+            "runtime" | "compat" | "compatibility" | "wine" | "proton" => GameTab::Runtime,
             "smooth" | "performance" | "upscaling" | "framegen" | "fps" => GameTab::Smooth,
             "picture" | "visuals" | "graphics" => GameTab::Picture,
             "overlay" | "mangohud" | "hud" => GameTab::Hud,
@@ -1526,15 +1511,39 @@ impl Library {
             return div().child(widgets::label(self.t().not_found));
         };
         let searching = !self.feature_query.trim().is_empty();
-        // The game's page, or its settings overview (the overview area has no page of its own).
         if !searching && self.game_tab == GameTab::Overview {
-            return if self.game_ui.hub || self.game_ui.settings {
-                self.render_game_hub(&entry, cx)
-            } else {
-                self.render_game_overview(&entry, cx)
-            };
+            return self.render_game_overview(&entry, cx);
         }
-        let applicable = self.applicable(&entry);
+        let beside = self.game_rail_shown();
+        // The list beside the page names every category: an area opens on its first one
+        // instead of a page of cards saying the same.
+        if beside && !searching && self.game_ui.group.is_none() && self.game_ui.feature.is_none() {
+            let applicable = self.applicable(&entry);
+            self.game_ui.group = super::game_areas::groups_of(self.game_tab)
+                .find(|g| applicable.iter().any(|f| f.group == g.key))
+                .map(|g| g.key);
+        }
+        let page = self.render_game_area(&entry, searching, cx);
+        if beside {
+            style::with_rail(self.game_rail(&entry, cx), page)
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .child(self.game_area_pills(&entry, cx))
+                .child(page)
+        }
+    }
+
+    /// One area of the game's settings, a category or setting of it, or the search's results.
+    fn render_game_area(
+        &mut self,
+        entry: &LibraryGame,
+        searching: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let applicable = self.applicable(entry);
         let has_mods = applicable.iter().any(|f| f.tab == GameTab::Mods);
         let feature_page = self
             .game_ui
@@ -1576,27 +1585,19 @@ impl Library {
         } else {
             None
         };
-        let back = back.unwrap_or_else(|| {
-            if self.game_ui.from_page {
-                // Opened from the game's page: back to it.
-                style::back_link("game-back", entry.name.clone())
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(false, cx)))
-            } else {
-                style::back_link(
-                    "game-back",
-                    self.tr("Game settings", "Oyun ayarları"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx)))
-            }
-        });
         let page = div()
             .flex()
             .flex_col()
             .gap(px(24.))
             // A mods sub-page has its own way back (to the mods list).
-            .when(!(self.game_tab == GameTab::Mods && self.mods_sub_page()), |p| {
-                p.child(div().flex().child(back))
-            })
+            // With the list of areas beside the page only a setting's page needs a way back.
+            .children(
+                back.filter(|_| {
+                    !(self.game_tab == GameTab::Mods && self.mods_sub_page())
+                        && (feature_page.is_some() || !self.game_rail_shown())
+                })
+                .map(|b| div().flex().child(b)),
+            )
             .children(self.render_now_playing(cx))
             .children(self.render_saves_question(cx));
         let mut content = div().flex().flex_col().gap_4();
@@ -1641,6 +1642,9 @@ impl Library {
                 applicable.into_iter().filter(|f| f.tab == tab).collect();
             if let Some(g) = group_page {
                 let feats = in_tab.into_iter().filter(|f| f.group == g.key).collect::<Vec<_>>();
+                let hero = (g.key == "color" && self.game_rail_shown())
+                    .then(|| self.picture_hero(entry, cx))
+                    .flatten();
                 let body = if feats.is_empty() {
                     style::page_head(self.tr(g.name.0, g.name.1), self.tr(g.lead.0, g.lead.1), None)
                         .child(style::note(
@@ -1653,15 +1657,15 @@ impl Library {
                 } else {
                     self.render_group_page(g, feats, cx)
                 };
-                return page.child(body);
+                return page.child(body).children(hero);
             }
             let groups: Vec<&'static Group> = super::game_areas::groups_of(tab).collect();
-            return page.child(self.render_area_home(&entry, &groups, cx));
+            return page.child(self.render_area_home(entry, &groups, cx));
         }
         if matches!(tab, GameTab::Game | GameTab::Launch) {
             let in_tab: Vec<&'static Feature> =
                 applicable.into_iter().filter(|f| f.tab == tab).collect();
-            return page.child(self.render_area_rows(&entry, in_tab, cx));
+            return page.child(self.render_area_rows(entry, in_tab, cx));
         }
         if tab == GameTab::Mods && self.mods_ready() {
             return page.child(self.render_mods_page(cx));

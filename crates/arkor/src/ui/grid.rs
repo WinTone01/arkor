@@ -331,7 +331,8 @@ impl Library {
         let meta: SharedString = match &job {
             Some((_, Some(f))) => format!("{}  ·  %{}", shop.name(), (f * 100.).round() as u32).into(),
             Some((_, None)) => format!("{}  ·  {}", shop.name(), self.tr("In queue", "Sırada")).into(),
-            None => format!("{}  ·  {}", shop.name(), self.tr("Not installed", "Kurulu değil")).into(),
+            // They stand under "Not installed" already.
+            None => shop.name().into(),
         };
         let id = game.id.clone();
         let hover_id = game.id.clone();
@@ -360,6 +361,18 @@ impl Library {
                             .border_2()
                             .border_color(gpui::transparent_black())
                             .group_hover("owned", |s| s.border_color(pal::accent().opacity(0.7))),
+                    )
+                    .child(
+                        Self::cover_button(("owned-get", i), "download", false)
+                            .group_hover("owned", |s| s.opacity(1.))
+                            .tooltip({
+                                let t: SharedString = self.tr("Install", "Kur").into();
+                                move |_, cx| super::widgets::tip(t.clone(), cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.shop_open_game(shop, &open_id, cx)
+                            })),
                     ),
             )
             .child(
@@ -389,28 +402,6 @@ impl Library {
                                     .text_color(pal::faint())
                                     .child(meta),
                             ),
-                    )
-                    .child(
-                        div()
-                            .id(("owned-get", i))
-                            .size(px(32.))
-                            .flex_none()
-                            .rounded_full()
-                            .border(px(1.5))
-                            .border_color(pal::muted())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(pal::raised()))
-                            .child(style::icon("download", 14., pal::muted()))
-                            .tooltip({
-                                let t: SharedString = self.tr("Install", "Kur").into();
-                                move |_, cx| super::widgets::tip(t.clone(), cx)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.shop_open_game(shop, &open_id, cx)
-                            })),
                     ),
             )
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -493,7 +484,7 @@ impl Library {
             GameKind::Windows => "Windows",
             GameKind::Linux => "Linux",
             GameKind::Steam { .. } => "Steam",
-            GameKind::Epic { .. } => "Epic Games",
+            GameKind::Epic { .. } => "Epic",
             GameKind::Amazon { .. } => "Amazon",
             GameKind::Emulated { .. } => self.tr("Emulator", "Emülatör"),
         }
@@ -504,6 +495,31 @@ impl Library {
             "No game matches the search or filter.",
             "Aramaya ya da filtreye uyan oyun yok.",
         ))
+    }
+
+    /// The round button in a cover's corner: there while the pointer is over the game (and
+    /// all along while it runs), so the name under the cover has the whole width.
+    fn cover_button(
+        id: impl Into<gpui::ElementId>,
+        icon: &'static str,
+        shown: bool,
+    ) -> gpui::Stateful<Div> {
+        div()
+            .id(id)
+            .absolute()
+            .bottom(px(10.))
+            .right(px(10.))
+            .size(px(38.))
+            .rounded_full()
+            .bg(pal::accent())
+            .shadow_lg()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .opacity(if shown { 1. } else { 0. })
+            .hover(|s| s.bg(pal::accent_hi()))
+            .child(style::icon(icon, 15., pal::on_accent()))
     }
 
     /// A game in the grid: its cover, name, where it is from and how long it was played, and
@@ -522,7 +538,7 @@ impl Library {
         let hours = if played > 0 {
             self.duration(played)
         } else {
-            self.tr("Not played yet", "Henüz oynanmadı").to_string()
+            self.tr("Not played", "Oynanmadı").to_string()
         };
         div()
             .id(("tile", ix))
@@ -583,7 +599,29 @@ impl Library {
                                     .bg(pal::bg().opacity(0.92)),
                             ),
                         )
-                    }),
+                    })
+                    .child(
+                        Self::cover_button(
+                            ("tile-play", ix),
+                            if running { "square" } else { "play" },
+                            running,
+                        )
+                        .group_hover("tile", |s| s.opacity(1.))
+                        .tooltip({
+                            let t: SharedString = if running {
+                                self.tr("Stop", "Durdur")
+                            } else {
+                                self.tr("Play", "Oyna")
+                            }
+                            .into();
+                            move |_, cx| super::widgets::tip(t.clone(), cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.select(super::Selection::Game(ix), cx);
+                            this.toggle_play(cx);
+                        })),
+                    ),
             )
             .child(
                 div()
@@ -613,31 +651,6 @@ impl Library {
                                     .text_color(pal::muted())
                                     .child(format!("{source}  ·  {hours}")),
                             ),
-                    )
-                    .child(
-                        div()
-                            .id(("tile-play", ix))
-                            .size(px(32.))
-                            .flex_none()
-                            .rounded_full()
-                            .border(px(1.5))
-                            .border_color(if running { pal::accent() } else { pal::text() })
-                            .when(running, |d| d.bg(pal::accent_soft()))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(pal::raised()))
-                            .child(style::icon(
-                                if running { "square" } else { "play" },
-                                13.,
-                                if running { pal::accent_light() } else { pal::text() },
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.select(super::Selection::Game(ix), cx);
-                                this.toggle_play(cx);
-                            })),
                     ),
             )
     }

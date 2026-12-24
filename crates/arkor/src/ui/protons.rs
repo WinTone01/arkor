@@ -258,7 +258,7 @@ impl Library {
                         .child(self.loading(self.tr("Loading releases…", "Sürümler yükleniyor…")));
                 }
                 match self.protons.releases.get(variant.label()) {
-                    Some(Err(e)) => versions = versions.child(widgets::label(format!("⚠ {e}"))),
+                    Some(Err(e)) => versions = versions.child(widgets::label(format!("⚠ {}", self.plain_error(e)))),
                     Some(Ok(list)) if list.is_empty() => {
                         versions =
                             versions.child(widgets::label(self.tr("No releases.", "Sürüm yok.")))

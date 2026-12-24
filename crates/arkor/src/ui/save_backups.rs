@@ -110,6 +110,34 @@ impl Library {
         }
     }
 
+    /// Names the selected game's save folder (`None`: Arkor finds it again).
+    fn saves_set_folder(&mut self, dir: Option<std::path::PathBuf>, cx: &mut Context<Self>) {
+        let Some(id) = self.saves.local.as_ref().map(|l| l.id.clone()) else {
+            return;
+        };
+        match saves::set_folder(&id, dir.as_deref()) {
+            Ok(()) => {
+                if self.selected_id().as_ref() == Some(&id) {
+                    self.profile.save_folder = dir;
+                }
+                if let Some(l) = self.saves.local.as_mut() {
+                    l.found = None;
+                }
+            }
+            Err(e) if format!("{e:#}").contains("holds") => {
+                self.status = Some(
+                    self.tr(
+                        "That folder holds more than saves: choose the one with only the saves",
+                        "Bu klasörde kayıtlardan fazlası var: yalnızca kayıtların olduğu klasörü seç",
+                    )
+                    .into(),
+                )
+            }
+            Err(e) => self.status = Some(format!("{e:#}").into()),
+        }
+        cx.notify();
+    }
+
     /// Where the saves were found, in a line.
     fn saves_local_line(&self, l: &Local) -> (&'static str, String) {
         match &l.found {
@@ -204,7 +232,39 @@ impl Library {
                     .items_center()
                     .gap_2()
                     .child(style::icon(icon, 14., pal::muted()))
-                    .child(div().flex_1().min_w_0().child(widgets::label(text))),
+                    .child(div().flex_1().min_w_0().child(widgets::label(text)))
+                    // Found wrongly or not at all: the user can show the folder.
+                    .when(l.found.is_some() && !l.busy, |d| {
+                        let own = self.profile.save_folder.is_some();
+                        d.when(own, |d| {
+                            d.child(
+                                style::button(
+                                    "saves-folder-auto",
+                                    self.tr("Find it again", "Kendin bul"),
+                                    false,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.saves_set_folder(None, cx)
+                                })),
+                            )
+                        })
+                        .child(
+                            style::button(
+                                "saves-folder",
+                                self.tr("Choose the save folder", "Kayıt klasörünü seç"),
+                                !known,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let title = this.tr(
+                                    "The folder this game keeps its saves in",
+                                    "Oyunun kayıtlarını tuttuğu klasör",
+                                );
+                                this.prompt_path(true, title, cx, |this, path, cx| {
+                                    this.saves_set_folder(Some(path), cx)
+                                });
+                            })),
+                        )
+                    }),
             )
             .when(known, |c| {
                 c.child(

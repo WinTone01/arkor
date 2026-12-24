@@ -16,16 +16,13 @@ impl Library {
     /// Opens one area of the game's settings (from its overview or a shortcut).
     pub(super) fn open_game_tab(&mut self, tab: GameTab, cx: &mut Context<Self>) {
         if tab == GameTab::Overview {
-            self.open_game_hub(false, cx);
+            self.open_game_page(cx);
             return;
         }
-        self.game_ui.from_page = false;
         self.game_tab = tab;
-        self.game_ui.hub = false;
         self.game_ui.group = None;
         self.game_ui.feature = None;
         self.game_ui.show_all = false;
-        self.game_ui.settings = true;
         self.feature_query.clear();
         self.fields.inputs.remove("feature-search");
         cx.notify();
@@ -169,16 +166,8 @@ impl Library {
     }
 
     /// An area opened straight from the game's page: back returns to the page.
-    pub(super) fn open_game_tab_from_page(&mut self, tab: GameTab, cx: &mut Context<Self>) {
-        self.open_game_tab(tab, cx);
-        self.game_ui.from_page = true;
-    }
-
-    /// The game's settings overview (or back to its page with `false`).
-    pub(super) fn open_game_hub(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.game_ui.from_page = false;
-        self.game_ui.hub = open;
-        self.game_ui.settings = false;
+    /// Back to the game's own page.
+    pub(super) fn open_game_page(&mut self, cx: &mut Context<Self>) {
         self.game_tab = GameTab::Overview;
         self.game_ui.group = None;
         self.game_ui.feature = None;
@@ -186,6 +175,23 @@ impl Library {
         self.feature_query.clear();
         self.fields.inputs.remove("feature-search");
         cx.notify();
+    }
+
+    /// The first area of the selected game's settings.
+    pub(super) fn first_game_area(&self) -> GameTab {
+        let Some(entry) = self.entry() else {
+            return GameTab::Overview;
+        };
+        let applicable = self.applicable(entry);
+        GameTab::ALL
+            .into_iter()
+            .find(|t| *t != GameTab::Overview && applicable.iter().any(|f| f.tab == *t))
+            .unwrap_or_default()
+    }
+
+    /// The game's settings, on their first area; the list beside them has the others.
+    pub(super) fn open_game_settings(&mut self, cx: &mut Context<Self>) {
+        self.open_game_tab(self.first_game_area(), cx);
     }
 
     /// The wide picture of the game (a store's, SteamGridDB's, or its cover).
@@ -213,7 +219,12 @@ impl Library {
                 .text_color(white)
                 .child(self.short_kind_of(entry)),
         );
-        let genres: Vec<String> = self.genres_of(&entry.id).into_iter().take(2).collect();
+        let genres: Vec<String> = self
+            .genres_of(&entry.id)
+            .iter()
+            .take(2)
+            .map(|g| self.genre_name(g))
+            .collect();
         let mut kind_line = genres.join("   /   ");
         if kind_line.is_empty()
             && let Some(cat) = &entry.category
@@ -316,12 +327,18 @@ impl Library {
                         let t: SharedString = self.tr("Settings", "Ayarlar").into();
                         move |_, cx| super::widgets::tip(t.clone(), cx)
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_settings(cx))),
             )
             .children(folder.map(|dir| {
                 glass("open-folder", "folder-open", white)
                     .tooltip(move |_, cx| super::widgets::tip(folder_tip.clone(), cx))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_game_folder(dir.clone(), cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // Where the game really is, not where its shortcut lies.
+                        let real = this
+                            .entry()
+                            .and_then(|e| arkor_launch::storage::game_folder(e, &this.global.prefixes_dir()));
+                        this.open_game_folder(real.unwrap_or_else(|| dir.clone()), cx)
+                    }))
             }));
         let picture = self.game_picture(entry, cx);
         let mut banner = div()
@@ -491,7 +508,7 @@ impl Library {
             .gap(px(16.))
             .child(
                 Self::shortcut_card("sc-saves", "circle-check", self.tr("Game saves", "Oyun kayıtları"), saves_note)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Game, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Game, cx))),
             )
             .child(
                 Self::shortcut_card(
@@ -500,11 +517,11 @@ impl Library {
                     self.tr("Settings", "Ayarlar"),
                     quick_note,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(true, cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.open_game_settings(cx))),
             )
             .child(
                 Self::shortcut_card("sc-launch", "play", self.tr("Launch", "Başlatma"), launch_note)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Launch, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Launch, cx))),
             )
     }
 
@@ -552,7 +569,7 @@ impl Library {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(self.tr("Edit in the library", "Kütüphanede düzenle"))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Game, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Game, cx))),
                     )
                     .child(
                         div()
@@ -560,138 +577,8 @@ impl Library {
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(self.tr("Game won't start?", "Oyun açılmıyor mu?"))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab_from_page(GameTab::Help, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.open_game_tab(GameTab::Help, cx))),
                     ),
             )
-    }
-
-    /// The game's settings overview: one card per area that has something for this game.
-    pub(super) fn render_game_hub(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Div {
-        let applicable = self.applicable(entry);
-        let tabs: Vec<GameTab> = GameTab::ALL
-            .into_iter()
-            .filter(|t| *t != GameTab::Overview && applicable.iter().any(|f| f.tab == *t))
-            .collect();
-        let per_row = if self.viewport_w >= 1180. { 3 } else if self.viewport_w >= 860. { 2 } else { 1 };
-        let mut cells = Vec::new();
-        // The game's own page comes first, as "Overview".
-        let all = std::iter::once(GameTab::Overview).chain(tabs.iter().copied());
-        for (ix, tab) in all.enumerate() {
-            let on = applicable
-                .iter()
-                .filter(|f| f.tab == tab && f.active.is_some_and(|a| a(self)))
-                .count();
-            let (name, short) = if tab == GameTab::Overview {
-                (
-                    self.tr("Overview", "Genel bakış"),
-                    self.tr("Progress and quick settings", "İlerlemem ve hızlı ayarlar"),
-                )
-            } else {
-                (tab.name(self), tab.short(self))
-            };
-            let card = style::card()
-                .id(("game-area", ix))
-                .size_full()
-                .p(px(21.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .cursor_pointer()
-                .hover(|s| s.border_color(pal::accent().opacity(0.55)))
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .mb(px(10.))
-                        .child(style::icon_tile(tab.icon(), 38., pal::accent()))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .when(on > 0 && tab != GameTab::Overview, |d| {
-                                    d.child(style::tag(
-                                        format!("{on} {}", self.tr("on", "açık")),
-                                        pal::accent_light(),
-                                    ))
-                                })
-                                .child(style::icon("chevron-right", 17., pal::muted())),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
-                )
-                .child(div().text_sm().text_color(pal::muted()).child(short))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if tab == GameTab::Overview {
-                        this.open_game_hub(false, cx);
-                    } else {
-                        this.open_game_tab(tab, cx);
-                    }
-                }));
-            cells.push(card.into_any_element());
-        }
-        let grid = super::game_areas::card_grid(cells, per_row);
-        // What is switched on for this game, each one a way to its settings.
-        let mut on_tags = div().flex().flex_wrap().gap(px(8.));
-        let mut any_on = false;
-        for f in &applicable {
-            if f.active.is_some_and(|active| active(self)) {
-                any_on = true;
-                let (tab, fid) = (f.tab, f.id);
-                on_tags = on_tags.child(
-                    style::pill(("on-tag", f.id.len() * 31 + f.id.as_bytes()[0] as usize), false)
-                        .bg(pal::accent_soft())
-                        .text_color(pal::accent_light())
-                        .child(style::icon(f.icon, 14., pal::accent_light()))
-                        .child(self.feature_name(f))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_feature(tab, fid);
-                            this.game_ui.settings = true;
-                            cx.notify();
-                        })),
-                );
-            }
-        }
-        let on_row = any_on.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal::muted())
-                        .child(self.tr("Switched on", "Açık olanlar")),
-                )
-                .child(on_tags)
-        });
-        let title = format!("{} {}", entry.name, self.tr("settings", "ayarları"));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(24.))
-            .child(
-                div().flex().child(
-                    style::back_link("hub-back", entry.name.clone())
-                        .on_click(cx.listener(|this, _, _, cx| this.open_game_hub(false, cx))),
-                ),
-            )
-            .child(style::page_head(
-                title,
-                if self.global.language == arkor_core::Language::Tr {
-                    format!("Yaptığın değişiklikler yalnızca {} için kaydedilir.", entry.name)
-                } else {
-                    format!("Changes here are kept for {} only.", entry.name)
-                },
-                None,
-            ))
-            .child(grid)
-            .children(on_row)
     }
 }

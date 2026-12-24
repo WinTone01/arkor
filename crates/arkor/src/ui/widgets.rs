@@ -361,7 +361,7 @@ pub fn subheading(text: impl Into<SharedString>) -> Div {
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(super::style::pal::faint())
-        .child(text.into().to_uppercase())
+        .child(text.into())
 }
 
 /// A check box square.

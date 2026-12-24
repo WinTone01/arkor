@@ -100,10 +100,6 @@ impl Library {
             )
             .child(div().flex_1())
             .child(
-                Self::quiet("saved-filters", "folder-open", self.tr("Saved filters", "Kayıtlı filtreler"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_panel(Some(LibPanel::Saved), cx))),
-            )
-            .child(
                 style::button("pick-games", SharedString::default(), picking)
                     .child(style::icon(
                         "check",
@@ -121,27 +117,6 @@ impl Library {
                             this.picked.clear();
                         }
                         cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .id("library-keys")
-                    .size(px(32.))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(pal::raised()))
-                    .child(style::icon("circle-question-mark", 20., pal::muted()))
-                    .tooltip({
-                        let text: SharedString = self
-                            .tr("Keyboard shortcuts", "Klavye kısayolları")
-                            .into();
-                        move |_, cx| widgets::tip(text.clone(), cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_settings(super::global_page::SettingsTab::Shortcuts, cx)
                     })),
             )
     }
@@ -217,7 +192,7 @@ impl Library {
             out.push((self.smart_name(s).into(), |l| l.filter.smart = None));
         }
         if let Some(g) = &self.filter.genre {
-            out.push((g.clone().into(), |l| l.filter.genre = None));
+            out.push((self.genre_name(g).into(), |l| l.filter.genre = None));
         }
         if let Some(s) = self.filter.status {
             out.push((self.status_name(s).into(), |l| l.filter.status = None));
@@ -535,7 +510,7 @@ impl Library {
             let mut row = div().flex().flex_wrap().gap(px(8.));
             for (ix, g) in names.into_iter().take(24).enumerate() {
                 let on = current.as_ref() == Some(&g);
-                row = row.child(widgets::chip(("f-genre", ix), g.clone(), on).on_click(
+                row = row.child(widgets::chip(("f-genre", ix), self.genre_name(&g), on).on_click(
                     cx.listener(move |this, _, _, cx| {
                         this.filter.genre = (!on).then(|| g.clone());
                         this.apply_filter();

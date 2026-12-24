@@ -244,7 +244,22 @@ impl Library {
                     }
                     Ok(_) => {}
                     Err(e) => {
-                        this.status = Some(format!("{}: {e:#}", this.tr("Sync", "Eşitleme")).into())
+                        {
+                        // The usual reason: the folder is on a disk or a cloud drive that is
+                        // not there now.
+                        let missing = e
+                            .chain()
+                            .filter_map(|c| c.downcast_ref::<std::io::Error>())
+                            .any(|c| c.kind() == std::io::ErrorKind::NotFound);
+                        let why = if missing {
+                            this.tr("folder not found", "klasör bulunamadı")
+                                .to_string()
+                        } else {
+                            this.plain_error(&format!("{e:#}"))
+                        };
+                        this.status =
+                            Some(format!("{}: {why}", this.tr("Sync", "Eşitleme")).into())
+                    }
                     }
                 }
                 cx.notify();

@@ -151,7 +151,48 @@ impl Library {
                 list = list.child(widgets::divider());
             }
             let (en, tr) = c.name();
-            list = list.child(widgets::subheading(format!("{} · {on}", self.tr(en, tr))));
+            let open = self.game_ui.expanded.get(en).copied().unwrap_or(false);
+            let n = tweaks.len();
+            list = list.child(
+                div()
+                    .id((gpui::SharedString::from(format!("{id}-group")), ci))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(44.))
+                    .px(px(8.))
+                    .rounded(px(10.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ROW_HOVER()))
+                    .child(super::style::icon(
+                        if open { "chevron-down" } else { "chevron-right" },
+                        16.,
+                        super::style::pal::muted(),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(self.tr(en, tr)),
+                    )
+                    .child(if on > 0 {
+                        super::style::tag(
+                            format!("{on} {}", self.tr("on", "açık")),
+                            super::style::pal::accent(),
+                        )
+                    } else {
+                        widgets::label(format!("{n} {}", self.tr("settings", "ayar")))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.game_ui.expanded.insert(en, !open);
+                        cx.notify();
+                    })),
+            );
+            if !open {
+                continue;
+            }
             for (ix, tw) in tweaks {
                 let tid = tw.id;
                 list = list.child(
@@ -480,7 +521,7 @@ impl Library {
                         style::go_button("defaults-game", name)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.select(super::Selection::Game(ix), cx);
-                                this.open_game_hub(true, cx);
+                                this.open_game_settings(cx);
                             }))
                             .into_any_element(),
                     ),
@@ -488,24 +529,6 @@ impl Library {
                 .into_any_element(),
             );
         }
-        rows.push(
-            style::row(
-                self.tr("Performance overlay", "Performans göstergesi"),
-                self.tr(
-                    "Which facts to see while playing.",
-                    "Oynarken hangi bilgileri görmek istiyorsun?",
-                ),
-                Some(
-                    style::go_button("defaults-hud", self.tr("Edit", "Düzenle"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open(Some("overlay"));
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-            )
-            .into_any_element(),
-        );
         style::rows_card(None, rows)
     }
 }

@@ -619,7 +619,7 @@ impl Library {
                             .min_w_0()
                             .text_sm()
                             .text_color(pal::warning())
-                            .child(format!("⚠ {e}")),
+                            .child(format!("⚠ {}", self.plain_error(&e))),
                     )
                 })
                 .child(
@@ -639,7 +639,8 @@ impl Library {
             self.scan_system(cx);
         }
         let mut all = self.tool_catalog();
-        // Installed first, each kind together.
+        // Only what is here has a version to keep up; the Tools tab has the rest.
+        all.retain(|t| t.version.is_some());
         let order = |c: Cat| {
             if c == Cat::Required {
                 0
@@ -647,15 +648,15 @@ impl Library {
                 1 + Cat::OTHERS.iter().position(|x| *x == c).unwrap_or(0)
             }
         };
-        all.sort_by_key(|t| (t.version.is_none(), order(t.cat)));
-        let installed = all.iter().filter(|t| t.version.is_some()).count();
+        all.sort_by_key(|t| order(t.cat));
+        let installed = all.len();
         let checked = self.downloads_checked();
         let head_cell = |w: Option<f32>, text: &'static str| {
             let d = div()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(pal::muted())
-                .child(text.to_uppercase());
+                .child(text);
             match w {
                 Some(w) => d.w(px(w)).flex_none(),
                 None => d.flex_1().min_w_0(),
@@ -698,9 +699,6 @@ impl Library {
                         ),
                     )
                     .into_any_element()
-            } else if t.version.is_none() {
-                style::tag(self.tr("Not installed", "Kurulu değil"), pal::muted())
-                    .into_any_element()
             } else if let Src::System(_) = t.src {
                 style::tag(self.tr("Package manager", "Paket yöneticisi"), pal::muted())
                     .into_any_element()
@@ -712,7 +710,6 @@ impl Library {
             } else {
                 style::tag(self.tr("Not checked", "Denetlenmedi"), pal::muted()).into_any_element()
             };
-            let on = t.version.is_some();
             let version: SharedString = match &t.version {
                 Some(v) if !v.is_empty() => v.clone().into(),
                 Some(_) => self.tr("installed", "kurulu").into(),
@@ -727,7 +724,6 @@ impl Library {
                     .gap(px(14.))
                     .border_t_1()
                     .border_color(pal::glass_spec().border)
-                    .when(!on, |d| d.opacity(0.62))
                     .child(
                         div()
                             .flex_1()
@@ -738,11 +734,7 @@ impl Library {
                             .child(style::icon(
                                 t.cat.icon(),
                                 15.,
-                                if on {
-                                    pal::accent_light()
-                                } else {
-                                    pal::muted()
-                                },
+                                pal::accent_light(),
                             ))
                             .child(
                                 div()
@@ -785,10 +777,10 @@ impl Library {
                         div()
                             .text_size(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.tr("Every tool", "Tüm araçlar")),
+                            .child(self.tr("Installed tools", "Kurulu araçlar")),
                     )
                     .child(style::tag(
-                        format!("{installed} {}", self.tr("installed", "kurulu")),
+                        installed.to_string(),
                         pal::accent(),
                     ))
                     .child(div().flex_1())

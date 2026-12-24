@@ -20,8 +20,6 @@ pub(super) struct EmuUi {
     /// The part of the Emulators page shown (emulators, ROM folders, BIOS and covers,
     /// achievements, your own emulator).
     pub(super) page: usize,
-    /// One part is open (`page`); otherwise the page's overview.
-    pub(super) open: bool,
     /// A folder chosen in the add form, not read yet.
     pending_folder: Option<PathBuf>,
     /// ROM folders already on the computer, once looked for.
@@ -75,14 +73,14 @@ fn state_of(lib: &Library, m: &emu::EngineManifest) -> String {
         None => match install::way(m) {
             install::Way::Download => lib
                 .tr(
-                    "not installed · Arkor downloads it",
-                    "kurulu değil · Arkor indirir",
+                    "Arkor downloads it",
+                    "Arkor indirir",
                 )
                 .into(),
             install::Way::Flatpak(_) => lib
                 .tr(
-                    "not installed · from Flathub",
-                    "kurulu değil · Flathub'dan kurulur",
+                    "From Flathub",
+                    "Flathub'dan kurulur",
                 )
                 .into(),
             install::Way::Distribution(names) => format!(
@@ -543,9 +541,6 @@ impl Library {
         self.emu.detail = id.map(str::to_string);
         if id.is_some() {
             self.emu.page = 0;
-            self.emu.open = true;
-        } else {
-            self.emu.open = false;
         }
     }
 
@@ -707,37 +702,40 @@ impl Library {
         }
     }
 
-    /// The Emulators page: what is there at a glance, then its parts one at a time.
+    /// The Emulators page: its parts beside it, one open at a time.
     pub(super) fn render_emulators_page(&mut self, cx: &mut Context<Self>) -> Div {
-        let games = self
-            .library
-            .games
-            .iter()
-            .filter(|g| matches!(g.kind, arkor_core::library::GameKind::Emulated { .. }))
-            .count();
-        let engines = emu::engines();
-        let ready = engines.iter().filter(|m| !discovery::find(m).is_empty()).count();
-        let folders = self.global.emulators.rom_folders.len();
         let parts: [(&'static str, &'static str, &'static str); 5] = [
             (
                 "gamepad-2",
                 self.tr("Emulators", "Emülatörler"),
-                self.tr("Pick a program or add one", "Bir program seç veya ekle"),
+                self.tr(
+                    "Programs that run an old console's games on your computer.",
+                    "Eski konsolların oyunlarını bilgisayarında çalıştıran programlar.",
+                ),
             ),
             (
                 "folder-open",
                 self.tr("Game folders", "Oyun klasörleri"),
-                self.tr("Find and add your games", "Oyunlarını bul ve ekle"),
+                self.tr(
+                    "Add the folder your game files are in.",
+                    "Oyun dosyalarının bulunduğu klasörü ekle.",
+                ),
             ),
             (
                 "image",
-                self.tr("Console files and covers", "Konsol dosyaları ve kapaklar"),
-                self.tr("BIOS files and cover art", "BIOS dosyaları ve kapak resimleri"),
+                self.tr("BIOS and covers", "BIOS ve kapaklar"),
+                self.tr(
+                    "The files some consoles need, and cover art.",
+                    "Bazı konsolların istediği dosyalar ve kapak resimleri.",
+                ),
             ),
             (
                 "star",
                 self.tr("Achievements", "Başarımlar"),
-                self.tr("RetroAchievements account", "RetroAchievements hesabı"),
+                self.tr(
+                    "Unlock achievements in old games with a RetroAchievements account.",
+                    "RetroAchievements hesabıyla eski oyunlarda başarım kazan.",
+                ),
             ),
             (
                 "terminal",
@@ -759,178 +757,82 @@ impl Library {
             this.add.tab = super::add_game::AddTab::Roms;
             this.add.open = true;
         }));
-        if self.emu.open {
-            let page = self.emu.page.min(parts.len() - 1);
-            let body = match page {
-                0 => self.render_emulator_cards(cx),
-                1 => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(self.render_rom_form(cx))
-                    .child(self.render_rom_folders(cx)),
-                2 => div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(16.))
-                    .child(self.render_bios_card(cx))
-                    .child(self.render_emu_covers(cx)),
-                3 => self.render_retroachievements(cx),
-                _ => self.render_own_emulator(cx),
-            };
-            let (_, mut title, mut lead) = parts[page];
-            if page == 1 {
-                title = self.tr("Console games", "Konsol oyunları");
-                lead = self.tr(
-                    "Add the folder your game files are in.",
-                    "Oyun dosyalarının bulunduğu klasörü ekle.",
-                );
-            } else if page == 4 {
-                title = self.tr("Add an emulator", "Emülatör ekle");
-            }
-            return div()
+        let page = self.emu.page.min(parts.len() - 1);
+        let body = match page {
+            0 => self.render_emulator_cards(cx),
+            1 => div()
                 .flex()
                 .flex_col()
-                .gap(px(24.))
-                .child(div().flex().child(
-                    style::back_link("emu-back", self.nav_title(super::shell::Nav::Emulators))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.emu.open = false;
-                            this.emu.detail = None;
-                            cx.notify();
-                        })),
-                ))
-                .child(style::page_head(
-                    title,
-                    lead,
-                    (page == 1).then(|| add.into_any_element()),
-                ))
-                .child(body);
-        }
-        let open = |this: &mut Self, i: usize, cx: &mut Context<Self>| {
-            this.emu.page = i;
-            this.emu.open = true;
-            cx.notify();
+                .gap(px(16.))
+                .child(self.render_rom_form(cx))
+                .child(self.render_rom_folders(cx)),
+            2 => div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .child(self.render_bios_card(cx))
+                .child(self.render_emu_covers(cx)),
+            3 => self.render_retroachievements(cx),
+            _ => self.render_own_emulator(cx),
         };
-        let count = |n: usize, en: &str, tr: &str| -> String {
-            if self.global.language == arkor_core::Language::Tr {
-                format!("{n} {tr}")
-            } else {
-                format!("{n} {en}")
-            }
-        };
-        let cards: Vec<gpui::AnyElement> = [(1usize, count(folders, "folders", "klasör")), (0, format!("{ready} / {} {}", engines.len(), self.tr("ready", "hazır"))), (3, String::new())]
-            .into_iter()
-            .map(|(i, extra)| {
-                let (icon, title, desc) = parts[i];
-                let desc: String = if extra.is_empty() {
-                    desc.to_string()
-                } else {
-                    format!("{desc}  ·  {extra}")
-                };
-                self.group_card(
-                    ("emu-part", i),
-                    icon,
-                    style::hex(0x6b5bf2),
-                    title,
-                    Box::leak(desc.into_boxed_str()),
-                    0,
-                    super::features::GameTab::Runtime,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| open(this, i, cx)))
-                .into_any_element()
-            })
-            .collect();
-        let rows = vec![
-            style::row(
-                self.tr("Console files", "Konsol dosyaları"),
-                self.tr(
-                    "Some consoles need a BIOS file.",
-                    "Bazı konsollar için BIOS dosyası gerekebilir.",
-                ),
-                Some(
-                    style::go_button("emu-bios", self.tr("Choose folder", "Klasör seç"))
-                        .on_click(cx.listener(move |this, _, _, cx| open(this, 2, cx)))
-                        .into_any_element(),
-                ),
-            )
-            .into_any_element(),
-            {
-                let on = !self.global.emulators.no_covers;
-                style::row(
-                    self.tr("Find covers", "Kapakları bul"),
-                    self.tr(
-                        "Download missing covers by each game's name.",
-                        "Eksik kapakları oyunun adına göre indir.",
-                    ),
-                    Some(
-                                widgets::switch(on)
-                                    .id("emu-covers-quick")
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.emu_set_covers(Some(!on), None, cx)
-                                    }))
-                            .into_any_element(),
-                    ),
-                )
-                .into_any_element()
-            },
-            style::row(
-                self.tr("Your own emulator", "Kendi emülatörün"),
-                self.tr(
-                    "Add a program Arkor does not know.",
-                    "Arkor'un tanımadığı bir programı ekle.",
-                ),
-                Some(
-                    style::go_button("emu-own", self.tr("Add", "Ekle"))
-                        .on_click(cx.listener(move |this, _, _, cx| open(this, 4, cx)))
-                        .into_any_element(),
-                ),
-            )
-            .into_any_element(),
-            style::row(
-                self.tr("Connections", "Bağlantılar"),
-                self.tr("Check your accounts.", "Hesaplarını kontrol et."),
-                Some(
-                    style::go_button("emu-links", self.tr("Open", "Aç"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open(Some("settings#integrations"));
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                ),
-            )
-            .into_any_element(),
-        ];
-        let _ = games;
-        div()
+        let (_, title, lead) = parts[page];
+        let content = div()
             .flex()
             .flex_col()
             .gap(px(24.))
             .child(style::page_head(
-                self.nav_title(super::shell::Nav::Emulators),
-                self.tr(
-                    "An emulator runs an old console's games on your computer.",
-                    "Emülatör, eski bir konsolun oyunlarını bilgisayarında çalıştırır.",
-                ),
-                Some(add.into_any_element()),
+                title,
+                lead,
+                (page <= 1).then(|| add.into_any_element()),
             ))
-            .child(super::game_areas::card_grid(cards, 3))
-            .child(style::rows_card(None, rows))
+            .child(body);
+        let go = |this: &mut Self, i: usize, cx: &mut Context<Self>| {
+            this.emu.page = i;
+            this.emu.detail = None;
+            cx.notify();
+        };
+        if self.viewport_w >= 1240. {
+            let mut rail = div().w(px(200.)).flex_none().flex().flex_col().gap(px(2.));
+            for (i, (icon, name, _)) in parts.into_iter().enumerate() {
+                rail = rail.child(
+                    style::rail_item(("emu-rail", i), Some(icon), name, i == page, false)
+                        .on_click(cx.listener(move |this, _, _, cx| go(this, i, cx))),
+                );
+            }
+            style::with_rail(rail, content)
+        } else {
+            let entries = parts
+                .into_iter()
+                .map(|(icon, name, _)| style::NavEntry::new(icon, name))
+                .collect();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(20.))
+                .child(style::side_nav("emu-part", entries, Some(page), cx, go))
+                .child(content)
+        }
     }
 
     /// Every emulator as a card: what it plays, whether it is here, and what can be done.
     fn render_emulator_cards(&mut self, cx: &mut Context<Self>) -> Div {
-        let per_row = if self.viewport_w >= 1240. { 3 } else if self.viewport_w >= 900. { 2 } else { 1 };
+        let per_row = if self.viewport_w >= 1480. { 3 } else if self.viewport_w >= 900. { 2 } else { 1 };
         let mut cards: Vec<gpui::AnyElement> = Vec::new();
         let mut detail = None;
-        for (ix, m) in emu::engines().iter().enumerate() {
+        // The ones that are here come first.
+        let all = emu::engines();
+        let mut engines: Vec<_> = all
+            .iter()
+            .enumerate()
+            .map(|(ix, m)| (ix, m, !discovery::find(m).is_empty()))
+            .collect();
+        engines.sort_by_key(|(_, _, installed)| !installed);
+        for (ix, m, installed) in engines {
             let words = format!("{} {} {}", m.name, m.id, m.systems.join(" "));
             if !self.page_matches("emulators", &words) {
                 continue;
             }
             let id = m.id.clone();
-            let installed = !discovery::find(m).is_empty();
             let ours = install::arkor_installed(&m.id);
             let open = self.emu.detail.as_deref() == Some(m.id.as_str());
             if open {

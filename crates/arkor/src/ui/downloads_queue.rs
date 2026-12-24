@@ -645,69 +645,34 @@ impl Library {
         Some((body, key))
     }
 
-    /// The overview: the download card, then what finished.
-    pub(super) fn downloads_overview(&mut self, cx: &mut Context<Self>) -> Div {
-        self.check_hold(cx);
-        let mut out = div().flex().flex_col().gap(px(16.));
-        match self.download_head(cx) {
-            Some((head, key)) => {
-                let mut card = style::card().px(px(20.)).py(px(20.)).flex().flex_col().child(head);
-                // Further transfers at the same time, compact.
-                let others: Vec<_> = progress::list().into_iter().filter(|e| e.key != key).collect();
-                for e in others {
-                    let detail = match e.fraction() {
-                        Some(f) if e.phase == Phase::Downloading => format!("{:.0}%", f * 100.),
-                        _ => self.tr("Checking for updates", "Güncellemeler denetleniyor").to_string(),
-                    };
-                    let picture = art(self, &e.key, 116., 54., cx);
-                    card = card.child(
-                        div().mt(px(14.)).border_t_1().border_color(pal::glass_spec().border).child(
-                            self.queue_row(picture, e.label.clone(), detail, pal::muted(), div(), true),
-                        ),
-                    );
-                }
-                out = out.child(card);
-            }
-            None => {
-                out = out.child(
-                    style::card()
-                        .p(px(20.))
-                        .flex()
-                        .items_center()
-                        .gap_4()
-                        .child(style::icon_tile("circle-check", 44., pal::success()))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(
-                                    self.tr("Nothing is downloading", "Şu an bir şey inmiyor"),
-                                ))
-                                .child(widgets::label(
-                                    self.tr("Everything is up to date.", "Her şey güncel."),
-                                )),
-                        ),
-                )
-            }
-        }
-        out.child(self.completed(cx))
-    }
-
-    /// The queue tab: the download card with what waits under it, what finished, and when
-    /// downloads may run.
-    pub(super) fn downloads_queue_tab(&mut self, cx: &mut Context<Self>) -> Div {
+    /// What downloads now with what waits under it, what finished, and when downloads may run.
+    pub(super) fn downloads_now(&mut self, cx: &mut Context<Self>) -> Div {
         self.check_hold(cx);
         let head = self.download_head(cx);
         let skip = head.as_ref().map(|(_, k)| k.clone());
         let rows = self.queue_rows(skip.as_deref(), cx);
         let card = if head.is_none() && rows.is_empty() {
             style::card()
-                .px(px(20.))
-                .py(px(16.))
-                .text_sm()
-                .text_color(pal::muted())
-                .child(self.tr("Nothing waiting.", "Bekleyen bir şey yok."))
+                .p(px(20.))
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(style::icon_tile("circle-check", 44., pal::success()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(self.tr("Nothing is downloading", "Şu an bir şey inmiyor")),
+                        )
+                        .child(widgets::label(self.tr(
+                            "Games and tools you install show here, with what waits its turn.",
+                            "Kurduğun oyunlar ve araçlar, sıra bekleyenlerle birlikte burada görünür.",
+                        ))),
+                )
         } else {
             let has_head = head.is_some();
             let mut card = style::card().px(px(20.)).py(px(20.)).flex().flex_col();

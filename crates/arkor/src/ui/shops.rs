@@ -481,9 +481,52 @@ impl Library {
                 "Giriş sona erdi: yeniden giriş yap",
             )
             .into()
-        } else if error == "the store helper failed" || error.contains("request failed") {
+        } else if error.contains(arkor_stores::steam_library::UNREADABLE) {
+            self.tr(
+                "Steam's game list could not be read: open Steam once, then refresh",
+                "Steam'in oyun listesi okunamadı: Steam'i bir kez aç, sonra yenile",
+            )
+            .into()
+        } else if error == "the store helper failed" {
             self.tr("The store did not answer", "Mağaza yanıt vermedi")
                 .into()
+        } else {
+            self.plain_error(error)
+        }
+    }
+
+    /// An error in plain words when it is one of the everyday ones (no network, no room…);
+    /// anything else as it came, so nothing is hidden.
+    pub(super) fn plain_error(&self, error: &str) -> String {
+        let e = error.to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
+        if has(&[
+            "could not connect",
+            "couldn't connect",
+            "failed to connect",
+            "could not resolve",
+            "network is unreachable",
+            "temporary failure in name resolution",
+        ]) {
+            self.tr(
+                "No connection: check your internet and try again",
+                "Bağlantı kurulamadı: internetini denetleyip yeniden dene",
+            )
+            .into()
+        } else if has(&["timed out", "timeout was reached"]) {
+            self.tr(
+                "The server took too long to answer: try again",
+                "Sunucu zamanında yanıt vermedi: yeniden dene",
+            )
+            .into()
+        } else if has(&["rate limit", "error: 429", "returned error: 403"]) {
+            self.tr(
+                "The server refuses more requests for now: try again in an hour",
+                "Sunucu şimdilik yeni istek kabul etmiyor: bir saat sonra dene",
+            )
+            .into()
+        } else if has(&["os error 28", "no space left"]) {
+            self.tr("The disk is full", "Diskte yer kalmadı").into()
         } else {
             error.to_string()
         }

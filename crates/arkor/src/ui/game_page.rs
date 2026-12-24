@@ -18,9 +18,6 @@ use super::{Library, Selection};
 pub(super) struct GameUi {
     /// "Open folder" found the game's disk not mounted: offered to mount it.
     pub(super) mount_offer: Option<(arkor_launch::admin::Drive, PathBuf)>,
-    /// The settings area was opened from the game's page (back goes there, not to the
-    /// settings overview).
-    pub(super) from_page: bool,
     /// The category open in the current area (a key of `features::GROUPS`).
     pub(super) group: Option<&'static str>,
     /// One setting's own page (a `features::FEATURES` id).
@@ -40,10 +37,6 @@ pub(super) struct GameUi {
     pub(super) confirm_apply_all: bool,
     /// Feature panels opened or closed by hand (others follow whether they are on).
     pub(super) expanded: std::collections::HashMap<&'static str, bool>,
-    /// The game's settings overview is shown instead of its page.
-    pub(super) hub: bool,
-    /// One area of its settings is shown (Overview counts: it is the quick settings).
-    pub(super) settings: bool,
 }
 
 /// Other runtimes a Linux game can use instead of the default Steam Runtime 4.

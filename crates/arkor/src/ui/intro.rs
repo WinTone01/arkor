@@ -1,11 +1,12 @@
-//! The start-up animation. The arch of the logo is drawn by two beams of light, its core
-//! ignites, and the covers of the user's own games burst out of it to circle the logo like a
-//! carousel. Then every cover flies from there to its place in the library and the logo
-//! settles into the sidebar while the page glides in.
+//! Desktop opening. The user's covers fan out on both sides of the mark, then
+//! settle into the measured library grid as the mark docks in the sidebar.
 //!
 //! All motion follows a clock that never advances more than a thirtieth of a second per
 //! frame, so a slow frame delays the animation instead of making it jump. A click or a key
 //! skips to the end; with "reduce motion" the page only fades in.
+
+pub(crate) mod layout;
+use layout::Layout;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,16 +25,16 @@ use super::backdrop::{glow, rnd};
 use super::style::{self, pal};
 use super::{Library, cover_art};
 
-/// Covers in the carousel at most.
-const MAX_CARDS: usize = 12;
+/// At most four covers on either side of the mark.
+const MAX_CARDS: usize = 8;
 /// The stage is on screen at least this long (seconds).
-const STAGE: f32 = 2.0;
+const STAGE: f32 = 2.35;
 /// And at most this long, even if a cover does not load.
 const STAGE_MAX: f32 = 6.0;
 /// From the first cover taking off to everything being in place.
 const REVEAL: f32 = 1.35;
 /// Size of the mark on the stage.
-const MARK: f32 = 132.;
+const MARK: f32 = 176.;
 
 /// Where things of the page are, measured while it is laid out.
 #[derive(Default)]
@@ -44,6 +45,7 @@ struct Places {
 }
 
 pub(super) struct Intro {
+    layout: Layout,
     clock: f32,
     last: Option<Instant>,
     /// Clock value at which the covers took off.
@@ -84,7 +86,7 @@ fn out_back(x: f32) -> f32 {
     1. + (c + 1.) * (x - 1.).powi(3) + c * (x - 1.).powi(2)
 }
 
-/// A card of the carousel: centre, size and depth (-1 far … 1 near).
+/// A card on the stage: centre, size and depth (-1 far … 1 near).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pose {
     x: f32,
@@ -94,35 +96,43 @@ struct Pose {
     depth: f32,
 }
 
-/// Card `i` of `n` in the carousel at clock `t`, in a window of `w`×`h`.
+/// Preserve reading order so cards headed for a row of the grid do not cross.
+/// The innermost pair faces the viewer. The outer pairs recede toward the horizon.
+fn wing(i: usize, n: usize) -> (f32, f32) {
+    let split = n.div_ceil(2);
+    if i < split {
+        (-1., (split - 1 - i) as f32)
+    } else {
+        (1., (i - split) as f32)
+    }
+}
+
+fn card_start(rank: f32) -> f32 {
+    0.52 + rank * 0.105
+}
+
 fn pose(i: usize, n: usize, t: f32, w: f32, h: f32) -> Pose {
-    let born = span(t, 0.72 + i as f32 * 0.045, 0.95);
-    let out = out_back(born);
-    // Spins in fast and slows to a drift.
-    let turn = 2.6 * out_cubic(span(t, 0.7, 2.2)) + 0.28 * (t - 0.7).max(0.);
-    let a = i as f32 * TAU / n.max(1) as f32 + turn;
-    let depth = a.sin();
-    let near = (depth + 1.) / 2.;
-    let scale = lerp(0.56, 1., near) * lerp(0.15, 1., out_cubic(born));
-    let card_h = (h * 0.27).clamp(150., 340.) * scale;
-    // Cards face outwards: at the sides they are seen from the edge.
-    let face = lerp(0.42, 1., depth.abs());
-    let (cx, cy) = centre(w, h);
+    let (side, rank) = wing(i, n);
+    let start = card_start(rank);
+    let enter = out_cubic(span(t, start, 1.02));
+    let open = in_out(span(t, start, 0.82));
+    let u = (w / 1200.).min(h / 700.).min(1.65);
+    let depth = 0.74 - rank * 0.5;
+    let drift = (t * 1.7 - rank * 0.58).sin();
+    let height = u * (302. - rank * 44.) * lerp(0.24, 1., enter);
+    let width = height / 1.5 * lerp(0.14, 1. - 0.075 * rank, open);
+    let spacing = 254. + rank * (116. - 11. * rank);
+    let offset = lerp(96., spacing + 3. * drift, enter);
     Pose {
-        x: cx + a.cos() * (w * 0.36).min(680.) * out,
-        y: lerp(cy, cy + h * 0.13 + depth * h * 0.15, clamp01(out)),
-        w: card_h / 1.5 * face,
-        h: card_h,
+        x: w * 0.5 + side * offset * u,
+        y: h * 0.5 + u * (50. * (1. - enter) - 7. * rank + drift * 4.),
+        w: width,
+        h: height,
         depth,
     }
 }
 
-/// The core of the logo: everything starts here.
-fn centre(w: f32, h: f32) -> (f32, f32) {
-    (w / 2., h * 0.36)
-}
-
-/// Between the carousel and the cover's place (centre, size), along a lifted arc.
+/// Between the stage and the cover's place (centre, size), along a lifted arc.
 fn flight(from: Pose, to: Pose, k: f32) -> Pose {
     let lift = (PI * k).sin() * 46.;
     Pose {
@@ -159,6 +169,10 @@ impl Library {
         if PLAYED.swap(true, Ordering::Relaxed) {
             return;
         }
+        self.begin_intro(Layout::Wings);
+    }
+
+    pub(super) fn begin_intro(&mut self, layout: Layout) {
         let cards: Vec<_> = self
             .visible
             .iter()
@@ -173,6 +187,7 @@ impl Library {
             cover_art::ready(path);
         }
         self.intro = Some(Intro {
+            layout,
             clock: 0.,
             last: None,
             reveal: None,
@@ -185,7 +200,7 @@ impl Library {
 
     /// Covers and backgrounds may move.
     pub(super) fn moving(&self) -> bool {
-        // The carousel shows the first frames; they start moving once in place.
+        // The opening shows the first frames; they start moving once in place.
         !self.global.appearance.reduce_motion && self.intro.is_none()
     }
 
@@ -293,8 +308,8 @@ impl Library {
             }
         } else {
             PageIn {
-                sidebar: out_expo(span(r, 0.3, 0.8)),
-                panel: out_expo(span(r, 0.18, 0.9)),
+                sidebar: out_expo(span(r, 0.19, 0.55)),
+                panel: out_expo(span(r, 0.35, 0.72)),
             }
         })
     }
@@ -313,7 +328,7 @@ impl Library {
         let leaving = intro.reveal.is_some();
         // The stage goes while the covers are in the air.
         let stage = if leaving {
-            1. - in_out(span(r, 0.1, 0.62))
+            1. - in_out(span(r, 0.36, 0.62))
         } else {
             1.
         };
@@ -323,7 +338,8 @@ impl Library {
         } else {
             1.
         };
-        let (cx0, cy0) = centre(w, h);
+        let origin = intro.layout.centre(w, h, t);
+        let (cx0, cy0) = origin;
 
         let mut root = div()
             .id("intro")
@@ -342,39 +358,49 @@ impl Library {
                     .inset_0()
                     .opacity(stage)
                     .bg(pal::bg())
-                    .child(stage_light(t, w, h))
-                    .child(dust(t, r, w, h)),
+                    .child(stage_light(t, w, h, origin))
+                    .child(dust(t, r, w, h, origin)),
             );
 
-        // Carousel: far cards, then the logo, then near cards.
+        // Paint nearer covers over the inner edges of the receding ones.
         let n = intro.cards.len();
-        let mut poses: Vec<(usize, Pose)> = (0..n).map(|i| (i, pose(i, n, t, w, h))).collect();
+        let mut poses: Vec<_> = (0..n)
+            .map(|i| {
+                let (p, seen) = intro.layout.card(i, n, t, w, h);
+                (i, p, seen)
+            })
+            .collect();
         poses.sort_by(|a, b| a.1.depth.total_cmp(&b.1.depth));
-        let split = poses.partition_point(|(_, p)| p.depth < 0.);
-        let card = |&(i, from): &(usize, Pose)| {
+        for (i, from, seen) in poses {
             let (id, path) = intro.cards[i].clone();
-            let places = intro.places.clone();
             let k = if leaving {
-                in_out(span(r, 0.02 + i as f32 * 0.028, 0.92))
+                in_out(span(r, intro.layout.departure(i, n), 0.94))
             } else {
                 0.
             };
-            let seen = out_cubic(span(t, 0.72 + i as f32 * 0.045, 0.35));
-            card_layer(id, path, places, from, k, seen, (w, h))
-        };
-        for p in &poses[..split] {
-            root = root.child(card(p));
+            root = root.child(card_layer(
+                id,
+                path,
+                intro.places.clone(),
+                from,
+                k,
+                seen,
+                (w, h),
+            ));
+        }
+        if intro.layout == Layout::Panorama {
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(pal::bg().opacity(0.44 * stage)),
+            );
         }
         root = root
             .child(ignition(t, cx0, cy0).opacity(words))
-            .child(self.mark(intro, t, r, cx0, cy0));
-        for p in &poses[split..] {
-            root = root.child(card(p));
-        }
-        root = root
-            .child(wordmark(t, r, cy0).opacity(words))
-            .child(self.intro_loading(intro, t, h).opacity(words))
-            .when(leaving, |d| d.child(wave(r, cx0, cy0, w, h)));
+            .child(self.mark(intro, t, r, cx0, cy0))
+            .child(wordmark(t, r, cx0, cy0).opacity(words))
+            .child(self.intro_loading(intro, t, h).opacity(words));
         Some(root.into_any_element())
     }
 
@@ -382,19 +408,19 @@ impl Library {
     /// logo's tile.
     fn mark(&self, intro: &Intro, t: f32, r: f32, cx0: f32, cy0: f32) -> AnyElement {
         let draw = in_out(span(t, 0.08, 0.62));
-        let core = out_back(span(t, 0.6, 0.45));
+        let core = out_back(span(t, 0.52, 0.45));
         // A slow breath once lit.
         let breath = 1. + 0.012 * (t * 2.2).sin() * span(t, 1., 0.6);
         let (mut x, mut y, mut s, mut tile) = (cx0, cy0 - MARK * 0.12, MARK * breath, 0.);
         if intro.reveal.is_some() {
-            let k = in_out(span(r, 0.06, 0.95));
+            let k = in_out(span(r, 0., 0.74));
             match intro.places.borrow().logo {
                 Some(place) => {
                     x = lerp(x, place.center().x.into(), k);
                     y = lerp(y, place.center().y.into(), k) - (PI * k).sin() * 30.;
                     // The mark fills 74 % of the finished tile.
                     s = lerp(s, f32::from(place.size.width) * 0.74, k);
-                    tile = in_out(span(r, 0.3, 0.6));
+                    tile = in_out(span(r, 0.18, 0.5));
                 }
                 // No sidebar (big screen): it just goes.
                 None => {
@@ -533,7 +559,7 @@ impl Library {
     }
 }
 
-/// One cover, in the carousel or on its way to its place in the library.
+/// One cover, on the stage or on its way to its place in the library.
 fn card_layer(
     id: String,
     path: PathBuf,
@@ -546,7 +572,7 @@ fn card_layer(
     canvas(
         |_, _, _| (),
         move |_, _, window, _| {
-            if seen <= 0. {
+            if seen <= 0. && k <= 0. {
                 return;
             }
             let window_area = Bounds::new(point(px(0.), px(0.)), size(px(w), px(h)));
@@ -594,10 +620,31 @@ fn card_layer(
                 bounds: lerp_bounds(window_area, area, clamp01((k - 0.7) / 0.3)),
             };
             let radius = lerp(14. * p.h / 260., 12., k);
-            // Distance and birth darken it.
-            let dark = lerp(0.7, 0., (p.depth + 1.) / 2.).max(1. - seen);
+            // Distant covers recede into the background.
+            let dark = lerp(0.76, 0., (p.depth + 1.) / 2.);
+            let opacity = lerp(seen, 1., k);
+            let edge = opacity * (1. - k);
             window.with_content_mask(Some(mask), |window| {
-                cover_art::paint(&path, bounds, radius, false, true, window);
+                if edge > 0.01 {
+                    for spread in [2., 5., 10., 16.] {
+                        let shadow = bounds.dilate(px(spread));
+                        window.paint_quad(
+                            fill(shadow, gpui::black().opacity(0.09 * edge))
+                                .corner_radii(px(radius + spread)),
+                        );
+                    }
+                }
+                cover_art::paint(&path, bounds, radius, false, false, window);
+                if edge > 0.01 {
+                    window.paint_quad(gpui::quad(
+                        bounds,
+                        px(radius),
+                        gpui::transparent_black(),
+                        px(1.),
+                        gpui::white().opacity(0.28 * edge),
+                        gpui::BorderStyle::Solid,
+                    ));
+                }
                 if dark > 0.01 {
                     window.paint_quad(
                         fill(bounds, pal::bg().opacity(dark.min(1.))).corner_radii(px(radius)),
@@ -608,38 +655,51 @@ fn card_layer(
     )
     .absolute()
     .inset_0()
+    .opacity(lerp(seen, 1., k))
 }
 
-/// Light on the stage: a glow behind the logo and a pool of light under the carousel.
-fn stage_light(t: f32, w: f32, h: f32) -> Div {
+/// The central light spreads horizontally as the two wings open.
+fn stage_light(t: f32, w: f32, h: f32, (cx, cy): (f32, f32)) -> Div {
     let a = pal::accent();
-    let soft = if pal::is_light() { 0.4 } else { 1. };
-    let lit = out_cubic(span(t, 0.55, 0.9)) * soft;
+    let soft = if pal::is_light() { 0.42 } else { 1. };
+    let lit = out_cubic(span(t, 0., 0.85)) * soft;
+    let spread = in_out(span(t, 0.42, 1.16));
     let breath = 0.9 + 0.1 * (t * 1.7).sin();
-    div()
+    let u = (w / 1200.).min(h / 700.).min(1.65);
+    let mut el = div()
         .absolute()
         .inset_0()
         .child(glow(
-            0.5,
-            0.36,
-            (w * 0.34).min(560.),
-            (h * 0.3).min(320.),
-            240.,
-            a.opacity(0.42 * lit * breath),
+            cx / w,
+            cy / h,
+            270. * u,
+            260. * u,
+            185. * u,
+            a.opacity(0.52 * lit * breath),
         ))
         .child(glow(
             0.5,
-            0.66,
-            (w * 0.62).min(1100.),
-            46.,
-            130.,
-            a.opacity(0.5 * lit),
-        ))
+            0.5,
+            (160. + 740. * spread) * u,
+            4.,
+            62. * u,
+            a.opacity(0.64 * lit),
+        ));
+    for d in [-1., 1.] {
+        el = el.child(glow(
+            0.5 + d * 280. * u / w,
+            0.5 + 157. * u / h,
+            234. * u,
+            18. * u,
+            82. * u,
+            a.opacity(0.6 * lit * spread),
+        ));
+    }
+    el
 }
 
 /// Specks of light drifting out from the core; when the covers take off they rush past.
-fn dust(t: f32, r: f32, w: f32, h: f32) -> Div {
-    let (cx, cy) = centre(w, h);
+fn dust(t: f32, r: f32, w: f32, h: f32, (cx, cy): (f32, f32)) -> Div {
     let reach = (w * w + h * h).sqrt() * 0.55;
     let lit = span(t, 0.6, 0.6);
     let rush = r * r * 1.6;
@@ -685,13 +745,13 @@ fn ring(x: f32, y: f32, radius: f32, width: f32, color: Hsla) -> Div {
 /// The core lights up: a flash, a ring and sparks.
 fn ignition(t: f32, cx: f32, cy: f32) -> Div {
     let mut el = div().absolute().inset_0();
-    let k = span(t, 0.6, 0.95);
+    let k = span(t, 0.52, 0.95);
     if k <= 0. || k >= 1. {
         return el;
     }
     let fade = (1. - k).powi(2);
     let grow = out_expo(k);
-    let flash = span(t, 0.6, 0.4);
+    let flash = span(t, 0.52, 0.4);
     if flash < 1. {
         el = el.child(
             div().absolute().left(px(cx)).top(px(cy)).size_0().child(
@@ -715,20 +775,20 @@ fn ignition(t: f32, cx: f32, cy: f32) -> Div {
         .child(ring(
             cx,
             cy,
-            20. + 330. * grow,
+            20. + 127. * grow,
             1. + 2.5 * fade,
             pal::accent_light().opacity(0.8 * fade),
         ))
         .child(ring(
             cx,
             cy,
-            10. + 210. * grow,
+            10. + 110. * grow,
             1.,
             gpui::white().opacity(0.4 * fade),
         ));
     for i in 0..26u32 {
         let a = rnd(i, 21) * TAU;
-        let d = (90. + 260. * rnd(i, 22)) * grow;
+        let d = (45. + 95. * rnd(i, 22)) * grow;
         let s = (1.5 + 2.5 * rnd(i, 23)) * (1. - k);
         el = el.child(
             div()
@@ -749,40 +809,21 @@ fn ignition(t: f32, cx: f32, cy: f32) -> Div {
     el
 }
 
-/// The wave that sends the covers off.
-fn wave(r: f32, cx: f32, cy: f32, w: f32, h: f32) -> Div {
-    let reach = (w * w + h * h).sqrt() * 0.75;
-    let mut el = div().absolute().inset_0().overflow_hidden();
-    for (delay, strength) in [(0., 0.55), (0.09, 0.28)] {
-        let k = span(r, delay, 0.8);
-        if k > 0. && k < 1. {
-            el = el.child(ring(
-                cx,
-                cy,
-                30. + reach * out_cubic(k),
-                2. + 26. * (1. - k),
-                pal::accent_light().opacity(strength * (1. - k).powi(2)),
-            ));
-        }
-    }
-    el
-}
-
 /// "Arkor", letter by letter, drawing together.
-fn wordmark(t: f32, r: f32, cy: f32) -> Div {
+fn wordmark(t: f32, r: f32, cx: f32, cy: f32) -> Div {
     let gather = out_expo(span(t, 0.78, 1.1));
     let mut row = div()
         .absolute()
-        .left_0()
-        .right_0()
-        .top(px(cy + MARK * 0.2 - 20. * out_cubic(span(r, 0., 0.3))))
+        .left(px(cx - 150.))
+        .w(px(300.))
+        .top(px(cy + MARK * 0.24 - 20. * out_cubic(span(r, 0., 0.3))))
         .flex()
         .justify_center()
-        .gap(px(lerp(26., 5., gather)))
-        .text_size(px(46.))
+        .gap(px(lerp(22., 9., gather)))
+        .text_size(px(28.))
         .font_weight(FontWeight::BOLD)
         .text_color(pal::text());
-    for (i, letter) in ["A", "r", "k", "o", "r"].into_iter().enumerate() {
+    for (i, letter) in ["A", "R", "K", "O", "R"].into_iter().enumerate() {
         let k = out_cubic(span(t, 0.78 + i as f32 * 0.07, 0.5));
         row = row.child(
             div()
@@ -819,18 +860,35 @@ mod tests {
             h: 216.,
             depth: 1.,
         };
-        assert_eq!(flight(from, to, 0.), from, "leaves from the carousel");
+        assert_eq!(flight(from, to, 0.), from, "leaves from the stage");
         let end = flight(from, to, 1.);
         assert!((end.x - to.x).abs() < 0.01 && (end.y - to.y).abs() < 0.01);
         assert!((end.w - to.w).abs() < 0.01 && (end.h - to.h).abs() < 0.01);
     }
 
     #[test]
-    fn the_carousel_stays_in_the_window() {
+    fn covers_keep_library_order_even_when_one_wing_is_shorter() {
+        for n in 1..=MAX_CARDS {
+            let row: Vec<_> = (0..n).map(|i| pose(i, n, STAGE, 1200., 740.)).collect();
+            assert!(row.windows(2).all(|pair| pair[0].x < pair[1].x));
+            for (i, cover) in row.iter().enumerate() {
+                assert!(cover.w > 0. && cover.h > 0.);
+                if n % 2 == 0 {
+                    let opposite = row[n - i - 1];
+                    assert!((opposite.x + cover.x - 1200.).abs() < 0.01);
+                    assert_eq!(opposite.h, cover.h);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_wings_keep_the_centre_clear() {
         for (w, h) in [(1000., 640.), (1320., 860.), (2560., 1440.)] {
-            for i in 0..12 {
+            for i in 0..MAX_CARDS {
                 for step in 0..40 {
-                    let p = pose(i, 12, 1.9 + step as f32 * 0.1, w, h);
+                    let p = pose(i, MAX_CARDS, 1.9 + step as f32 * 0.1, w, h);
+                    assert!((p.x - w / 2.).abs() - p.w / 2. > 110.);
                     assert!(p.x - p.w / 2. > 0. && p.x + p.w / 2. < w, "{w}: {p:?}");
                     assert!(
                         p.y - p.h / 2. > 0. && p.y + p.h / 2. < h * 0.91,

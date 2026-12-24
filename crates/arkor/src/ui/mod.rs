@@ -42,6 +42,7 @@ mod hud_editor;
 mod i18n;
 mod icons;
 mod intro;
+pub(crate) mod openings;
 mod kwin;
 mod library_groups;
 mod library_page;
@@ -116,8 +117,6 @@ enum Selection {
     Stats,
     Shops,
     Game(usize),
-    /// The Settings overview (its parts open `Global`).
-    SettingsHome,
 }
 
 gpui::actions!(arkor, [ToggleHidden]);
@@ -568,7 +567,6 @@ impl Library {
         }
         let selection = match target {
             None => return,
-            Some("settings") if tab.is_none() => Selection::SettingsHome,
             Some("palette") => {
                 self.palette_pending = true;
                 Selection::Grid
@@ -645,7 +643,6 @@ impl Library {
                 if let Some(page) = part {
                     self.emu_show_detail(None);
                     self.emu.page = page;
-                    self.emu.open = true;
                 } else {
                     self.emu_show_detail(tab);
                 }
@@ -666,7 +663,6 @@ impl Library {
             Some("downloads") => {
                 use downloads_page::DlTab;
                 self.downloads.tab = match tab {
-                    Some("queue") => DlTab::Queue,
                     Some("updates") => DlTab::Updates,
                     Some("storage") => DlTab::Storage,
                     _ => DlTab::Downloads,
@@ -695,9 +691,9 @@ impl Library {
         self.set_selection(selection);
         self.game_ui.group = group;
         self.game_ui.feature = feature;
-        // `local:far-cry-6#settings`: the game's settings overview.
+        // `local:far-cry-6#settings`: the game's settings.
         if tab == Some("settings") {
-            self.game_ui.hub = true;
+            self.game_tab = self.first_game_area();
         }
     }
 
@@ -881,7 +877,6 @@ impl Library {
                 let _ = ix;
                 self.render_game(window, cx)
             }
-            Some(Selection::SettingsHome) => self.render_settings_hub(cx),
         };
         // Pages lay out their parts one under the other, as the page around them does.
         let content = content.flex().flex_col().gap(px(24.));

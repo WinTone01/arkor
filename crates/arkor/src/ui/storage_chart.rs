@@ -235,7 +235,7 @@ impl Library {
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal::muted())
-                            .child(label.to_uppercase()),
+                            .child(label),
                     ),
             )
             .child(

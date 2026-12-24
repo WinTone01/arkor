@@ -42,6 +42,121 @@ impl Library {
         }
     }
 
+    /// Whether the window has room for the list of areas beside a game's settings.
+    pub(super) fn game_rail_shown(&self) -> bool {
+        self.viewport_w >= 1240.
+    }
+
+    /// The areas as pills over the page, for windows without room for the list.
+    pub(super) fn game_area_pills(&self, entry: &LibraryGame, cx: &mut Context<Self>) -> Div {
+        let applicable = self.applicable(entry);
+        let areas: Vec<GameTab> = GameTab::ALL
+            .into_iter()
+            .filter(|t| *t != GameTab::Overview && applicable.iter().any(|f| f.tab == *t))
+            .collect();
+        let entries = areas
+            .iter()
+            .map(|t| style::NavEntry::new(t.icon(), t.name(self)))
+            .collect();
+        let selected = areas.iter().position(|t| *t == self.game_tab);
+        style::side_nav("game-area-pills", entries, selected, cx, move |this, i, cx| {
+            this.open_game_tab(areas[i], cx)
+        })
+    }
+
+    /// Every area of the game's settings, the open one with its categories under it: any
+    /// setting is a click away, without going back first.
+    pub(super) fn game_rail(&self, entry: &LibraryGame, cx: &mut Context<Self>) -> Div {
+        let applicable = self.applicable(entry);
+        let searching = !self.feature_query.trim().is_empty();
+        let mut rail = div().w(px(236.)).flex_none().flex().flex_col().gap(px(2.)).child(
+            div()
+                .px(px(12.))
+                .pb(px(8.))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal::muted())
+                .child(self.tr("Game settings", "Oyun ayarları")),
+        );
+        for (ix, tab) in GameTab::ALL.into_iter().enumerate() {
+            if tab == GameTab::Overview || !applicable.iter().any(|f| f.tab == tab) {
+                continue;
+            }
+            let open = tab == self.game_tab && !searching;
+            // One mark: on the category when one is open, on the area otherwise.
+            let on = open && self.game_ui.group.is_none();
+            let active = applicable
+                .iter()
+                .filter(|f| f.tab == tab && f.active.is_some_and(|a| a(self)))
+                .count();
+            rail = rail.child(
+                style::rail_item(("game-rail", ix), Some(tab.icon()), tab.name(self), on, false)
+                    .when(open && !on, |d| d.text_color(pal::text()))
+                    .when(active > 0, |d| {
+                        // How many of its settings are on.
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(pal::accent_light())
+                                .child(active.to_string()),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_game_tab(tab, cx))),
+            );
+            if !open {
+                continue;
+            }
+            for g in groups_of(tab) {
+                if !applicable.iter().any(|f| f.group == g.key) {
+                    continue;
+                }
+                let key = g.key;
+                rail = rail.child(
+                    style::rail_item(
+                        ("game-rail-part", fid(key)),
+                        None,
+                        self.tr(g.card.0, g.card.1),
+                        self.game_ui.group == Some(key),
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_group(key, cx))),
+                );
+            }
+        }
+        // What is switched on for this game, each one a way to its settings.
+        let on: Vec<&'static Feature> = applicable
+            .iter()
+            .copied()
+            .filter(|f| f.active.is_some_and(|a| a(self)))
+            .collect();
+        if !on.is_empty() {
+            rail = rail
+                .child(div().h(px(1.)).mx(px(12.)).my(px(12.)).bg(pal::border()))
+                .child(
+                    div()
+                        .px(px(12.))
+                        .pb(px(6.))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pal::muted())
+                        .child(self.tr("Switched on", "Açık olanlar")),
+                );
+            for f in on {
+                let (tab, id) = (f.tab, f.id);
+                rail = rail.child(
+                    style::rail_item(("game-rail-on", fid(id)), Some(f.icon), self.feature_name(f), false, false)
+                        .min_h(px(32.))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_feature(tab, id);
+                            cx.notify();
+                        })),
+                );
+            }
+        }
+        rail
+    }
+
     /// An area's page: a card per category, named after what is in it.
     pub(super) fn render_area_home(
         &mut self,
@@ -82,7 +197,11 @@ impl Library {
             .copied()
             .filter(|g| !(tab == GameTab::Picture && g.key == "layers"))
             .collect();
-        let cols = if tab == GameTab::Runtime { 3 } else { 2 };
+        let cols = if tab == GameTab::Runtime && !(1240. ..1500.).contains(&self.viewport_w) {
+            3
+        } else {
+            2
+        };
         let mut cells: Vec<AnyElement> = cards
             .iter()
             .map(|g| {
@@ -227,7 +346,7 @@ impl Library {
 
     /// Picture: an example of what a setting does, on the game's own picture (the right
     /// half drawn lighter, as with the shadows lifted).
-    fn picture_hero(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn picture_hero(&mut self, entry: &LibraryGame, cx: &mut Context<Self>) -> Option<Div> {
         let (path, size) = self.game_picture(entry, cx)?;
         let label = |text: &'static str| {
             div()
@@ -762,11 +881,6 @@ pub(super) fn tweak_category(id: &str) -> Option<arkor_core::tweaks::Category> {
         "tweaks-sharing" => Sharing,
         _ => return None,
     })
-}
-
-/// Cards in rows of `cols`, each the same width.
-pub(super) fn card_grid(cells: Vec<AnyElement>, cols: usize) -> Div {
-    grid(cells, cols, false)
 }
 
 /// Cards in rows of `cols`, each the same width; a short last row keeps the widths.
