@@ -50,6 +50,7 @@ pub struct Detected {
 /// second value and does not hide the others.
 pub fn detect() -> (Vec<Detected>, Vec<anyhow::Error>) {
     let (mut games, mut errors) = steam::installed_games();
+    steam_library::drop_programs(&mut games);
     for legendary in epic::Legendary::all() {
         match legendary.games() {
             Ok(epic) => games.extend(epic),

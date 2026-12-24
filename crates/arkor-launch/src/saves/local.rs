@@ -60,7 +60,9 @@ pub fn where_of(game: &LibraryGame, global: &Global) -> Option<Where> {
         GameKind::Windows | GameKind::Epic { .. } | GameKind::Amazon { .. } => {
             w.prefix = prefix_root(&game.effective_prefix(&global.prefixes_dir()));
             w.install = match &game.kind {
-                GameKind::Windows => Some(crate::mods::link::game_root(&game.exe)),
+                GameKind::Windows => {
+                    crate::storage::game_folder(game, &global.prefixes_dir())
+                }
                 _ => Some(game.exe.clone()).filter(|p| p.is_dir()),
             };
             w.store = match &game.kind {
@@ -282,6 +284,98 @@ impl Where {
     }
 }
 
+/// The names a game's install folder may go by in the manifest, when the entry's own name is
+/// not there (it was renamed, or added twice): its folder's and its program's.
+pub fn other_names(game: &LibraryGame, w: &Where) -> Vec<String> {
+    let name = |p: Option<&std::ffi::OsStr>| p.map(|n| n.to_string_lossy().into_owned());
+    [
+        name(w.install.as_deref().and_then(Path::file_name)),
+        name(game.exe.file_stem()),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|n| n.chars().count() > 3)
+    .collect()
+}
+
+impl Where {
+    /// A folder of saves right in the game's own folder, told by its name, for a game the
+    /// manifest does not know.
+    pub fn beside_the_game(&self) -> Option<Place> {
+        const NAMES: [&str; 6] = ["saves", "save", "savegames", "savegame", "savedata", "saved games"];
+        let install = self
+            .install
+            .as_deref()
+            .filter(|d| !crate::storage::is_shared(d))?;
+        let path = NAMES
+            .iter()
+            .find_map(|n| find(install, n).filter(|p| p.is_dir()))?;
+        Some(whole(path))
+    }
+}
+
+/// A folder that is all saves.
+pub fn whole(path: PathBuf) -> Place {
+    Place {
+        name: format!("local:{}", path.display()),
+        path,
+        filter: Filter::default(),
+    }
+}
+
+/// Whether the user may name `dir` as a game's save folder: copies put back make it hold
+/// just what the copy has, so it must not be one that holds other things.
+pub fn check_folder(dir: &Path, game: &LibraryGame) -> anyhow::Result<()> {
+    anyhow::ensure!(dir.is_dir(), "{} is not there", dir.display());
+    anyhow::ensure!(
+        !crate::storage::is_shared(dir) && !game.exe.starts_with(dir),
+        "{} holds more than saves: choose the folder with only the saves",
+        dir.display()
+    );
+    super::tree::Tree::read(dir, &Filter::default()).map(|_| ())
+}
+
+/// A Switch game's saves in Eden, by the title id in its file's name.
+pub fn eden(game: &LibraryGame) -> Vec<Place> {
+    let Some(title) = crate::storage::switch_title(&game.exe).map(crate::storage::switch_base)
+    else {
+        return Vec::new();
+    };
+    let mut nands: Vec<PathBuf> = Vec::new();
+    // Where Eden was told to keep it, else its usual place (its Flatpak's, too).
+    let ini = std::fs::read_to_string(crate::emu::eden::config_file()).unwrap_or_default();
+    nands.extend(
+        ini.lines()
+            .filter_map(|l| l.trim().strip_prefix("nand_directory="))
+            .map(|v| PathBuf::from(v.trim().trim_matches('"')))
+            .filter(|p| p.is_absolute()),
+    );
+    nands.extend(dirs::data_dir().map(|d| d.join("eden/nand")));
+    nands.extend(
+        dirs::home_dir().map(|h| h.join(".var/app/dev.eden_emu.eden/data/eden/nand")),
+    );
+    eden_in(&nands, title)
+}
+
+fn eden_in(nands: &[PathBuf], title: u64) -> Vec<Place> {
+    let mut out: Vec<Place> = Vec::new();
+    for nand in nands {
+        // `user/save/0000000000000000/<user>/<title id>`: one folder per Switch user.
+        for user in std::fs::read_dir(nand.join("user/save/0000000000000000"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if let Some(p) = find(&user.path(), &format!("{title:016X}")).filter(|p| p.is_dir())
+                && !out.iter().any(|o| o.path == p)
+            {
+                out.push(whole(p));
+            }
+        }
+    }
+    out
+}
+
 /// A child of `dir` named `name`, as Windows finds it (upper and lower case alike).
 fn find(dir: &Path, name: &str) -> Option<PathBuf> {
     let exact = dir.join(name);
@@ -340,6 +434,39 @@ mod tests {
             os: os.map(Into::into),
             store: store.map(Into::into),
         }
+    }
+
+    #[test]
+    fn finds_a_switch_games_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user/save/0000000000000000/9EB7");
+        std::fs::create_dir_all(user.join("01007EF00011E000/0")).unwrap();
+        std::fs::create_dir_all(user.join("0100000000010000")).unwrap();
+        let nands = [tmp.path().to_path_buf()];
+        let got = eden_in(&nands, 0x01007EF00011E000);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, user.join("01007EF00011E000"));
+        assert!(eden_in(&nands, 0x0100AAAA00000000).is_empty());
+    }
+
+    #[test]
+    fn finds_a_folder_of_saves_beside_the_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        let install = tmp.path().join("a/ULTRAKILL");
+        std::fs::create_dir_all(install.join("Saves/Slot1")).unwrap();
+        let w = Where {
+            install: Some(install.clone()),
+            ..Default::default()
+        };
+        assert_eq!(w.beside_the_game().unwrap().path, install.join("Saves"));
+        // Not for a folder of many things.
+        let desktop = tmp.path().join("a/Desktop");
+        std::fs::create_dir_all(desktop.join("Saves")).unwrap();
+        let w = Where {
+            install: Some(desktop),
+            ..Default::default()
+        };
+        assert_eq!(w.beside_the_game(), None);
     }
 
     #[test]

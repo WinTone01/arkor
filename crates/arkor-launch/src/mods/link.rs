@@ -86,9 +86,9 @@ pub struct Place {
 }
 
 /// Folders a game's program often sits in below the game's own folder.
-const BELOW_ROOT: [&str; 12] = [
+const BELOW_ROOT: [&str; 13] = [
     "win64", "win32", "x64", "x86", "bin", "bin64", "bin_x64", "bin32", "binaries", "_retail_",
-    "shipping", "game",
+    "shipping", "ship", "game",
 ];
 
 /// The game's own folder for its program `exe`: the program's folder, climbing out of
@@ -144,7 +144,8 @@ pub fn place(game: &LibraryGame, prefixes_dir: &Path) -> Option<Place> {
             })
         }
         GameKind::Windows => (!game.exe.as_os_str().is_empty()).then(|| Place {
-            game_dir: game_root(&game.exe),
+            game_dir: crate::storage::game_folder(game, prefixes_dir)
+                .unwrap_or_else(|| game_root(&game.exe)),
             prefix: Some(game.effective_prefix(prefixes_dir)),
             steam_appid: None,
         }),

@@ -407,6 +407,49 @@ fn ubisoft_from_keys(prefix: &Path, keys: &[RegKey]) -> Vec<ClientGame> {
     out
 }
 
+/// Where Ubisoft Connect in `prefix` keeps the game `id` (the number in `uplay://launch/<id>`).
+pub fn ubisoft_folder(prefix: &Path, id: &str) -> Option<PathBuf> {
+    machine_keys(prefix)
+        .iter()
+        .filter(|k| k.name() == id && k.path.to_lowercase().contains("ubisoft\\launcher\\installs"))
+        .find_map(|k| local_path(prefix, k.get("InstallDir")?))
+        .filter(|p| p.is_dir())
+}
+
+/// What a Windows shortcut opens: the game folder of a Ubisoft `.url`, the program of a
+/// `.lnk`. `None` for other links, and when it is not there.
+pub fn shortcut_target(prefix: &Path, shortcut: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(shortcut).ok()?;
+    let ext = shortcut.extension()?.to_str()?.to_ascii_lowercase();
+    if ext == "url" {
+        let text = String::from_utf8_lossy(&bytes);
+        let id = text.split_once("uplay://launch/")?.1;
+        let id: String = id.chars().take_while(char::is_ascii_digit).collect();
+        return ubisoft_folder(prefix, &id);
+    }
+    // The path is in it as text, in one-byte or two-byte letters, after parts of it alone
+    // (`C:\`): the first that names a program there is.
+    let text = |from: usize, step: usize| -> String {
+        let letters = bytes[from..]
+            .chunks(step)
+            .map(|c| u16::from(c[0]) | c.get(1).map_or(0, |b| u16::from(*b) << 8))
+            .take_while(|c| *c != 0)
+            .take(1024);
+        char::decode_utf16(letters)
+            .map(|c| c.unwrap_or('?'))
+            .collect()
+    };
+    (0..bytes.len())
+        .filter(|at| bytes[*at].is_ascii_alphabetic())
+        .flat_map(|at| [(at, 1), (at, 2)])
+        .filter(|(at, step)| {
+            bytes.get(at + step) == Some(&b':') && bytes.get(at + 2 * step) == Some(&b'\\')
+        })
+        .map(|(at, step)| text(at, step))
+        .filter(|t| t.to_ascii_lowercase().ends_with(".exe"))
+        .find_map(|t| local_path(prefix, &t).filter(|p| p.is_file()))
+}
+
 // ---- Rockstar ----
 
 fn rockstar_games(prefix: &Path) -> Vec<ClientGame> {

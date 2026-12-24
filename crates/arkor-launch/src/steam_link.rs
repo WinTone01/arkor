@@ -588,6 +588,9 @@ pub fn launch(appid: &str, id: &GameId) -> anyhow::Result<i32> {
     while !game_pids(appid).is_empty() {
         std::thread::sleep(Duration::from_secs(2));
     }
+    // Steam may have started it without Arkor in between. Saves that have a copy already
+    // get no second one.
+    crate::upload_saves(id);
     Ok(0)
 }
 

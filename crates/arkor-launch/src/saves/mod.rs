@@ -258,13 +258,27 @@ fn changed_here(game: &CloudGame, dir: &Path) -> bool {
 
 // ---- Saves of any game (Ludusavi) ----
 
-/// The save folders of a library game this computer has, found through Ludusavi's manifest
-/// (fetched first when there is none yet); the manifest's name for the game. Blocking.
+/// The save folders of a library game this computer has, and the name they were found by:
+/// the folder the user named, Eden's for a Switch game, else what Ludusavi's manifest says
+/// (fetched first when there is none yet), else a folder of saves beside the game. Blocking.
 pub fn local_places(id: &GameId) -> anyhow::Result<(String, Vec<Place>)> {
     let library = Library::load()?;
     let game = library
         .get(&id.id)
         .with_context(|| format!("`{id}` is not in the library"))?;
+    if let Some(dir) = Profile::load(id).ok().and_then(|p| p.save_folder) {
+        local::check_folder(&dir, game)?;
+        return Ok((game.name.clone(), vec![local::whole(dir)]));
+    }
+    if matches!(game.kind, GameKind::Emulated { .. }) {
+        let places = local::eden(game);
+        anyhow::ensure!(
+            !places.is_empty(),
+            "where the emulator keeps {}'s saves is not known",
+            game.name
+        );
+        return Ok((game.name.clone(), places));
+    }
     let global = Global::load_or_import()?;
     let w = local::where_of(game, &global).context("the game's folder is not there")?;
     let index = ludusavi::load()?;
@@ -272,9 +286,40 @@ pub fn local_places(id: &GameId) -> anyhow::Result<(String, Vec<Place>)> {
         GameKind::Steam { appid } => appid.parse().ok(),
         _ => None,
     };
-    let (name, saves) = ludusavi::lookup(&index, &game.name, steam)
-        .with_context(|| format!("Ludusavi does not know where {} keeps its saves", game.name))?;
-    Ok((name.to_string(), w.places(saves)))
+    let known = ludusavi::lookup(&index, &game.name, steam)
+        .map(|(name, saves)| (name.to_string(), w.places(saves)));
+    if let Some((name, places)) = &known
+        && !places.is_empty()
+    {
+        return Ok((name.clone(), places.clone()));
+    }
+    // Another name counts only when its saves are really there.
+    for other in local::other_names(game, &w) {
+        if let Some((name, saves)) = ludusavi::lookup(&index, &other, None) {
+            let places = w.places(saves);
+            if !places.is_empty() {
+                return Ok((name.to_string(), places));
+            }
+        }
+    }
+    if let Some(place) = w.beside_the_game() {
+        return Ok((game.name.clone(), vec![place]));
+    }
+    known.with_context(|| format!("where {} keeps its saves is not known", game.name))
+}
+
+/// Names the folder a game keeps its saves in (`None`: found by Arkor again).
+pub fn set_folder(id: &GameId, dir: Option<&Path>) -> anyhow::Result<()> {
+    if let Some(dir) = dir {
+        let library = Library::load()?;
+        let game = library
+            .get(&id.id)
+            .with_context(|| format!("`{id}` is not in the library"))?;
+        local::check_folder(dir, game)?;
+    }
+    let mut profile = Profile::load(id)?;
+    profile.save_folder = dir.map(Path::to_path_buf);
+    profile.save(id)
 }
 
 /// Keeps a copy of a game's saves (any game, as Ludusavi knows it) when they changed since

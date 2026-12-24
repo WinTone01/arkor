@@ -29,6 +29,8 @@ impl Home {
             std::env::set_var("XDG_CACHE_HOME", tmp.path().join("cache"));
             std::env::set_var("ARKOR_STORE_HELPERS", tmp.path().join("bin"));
         }
+        // What an earlier test installed is not this one's.
+        take_fresh();
         Home { tmp, _lock: lock }
     }
 

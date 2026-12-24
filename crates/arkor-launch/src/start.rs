@@ -378,8 +378,17 @@ pub fn game_wine_env(id: &GameId) -> anyhow::Result<(PathBuf, BTreeMap<String, S
 
 /// Runs a prefix tool for a library game and waits for it. Blocking.
 pub fn run_prefix_tool(id: &GameId, tool: &PrefixTool) -> anyhow::Result<std::process::ExitStatus> {
-    let (prefix, mut env) = game_wine_env(id)?;
-    std::fs::create_dir_all(&prefix)?;
+    let (prefix, env) = game_wine_env(id)?;
+    run_tool(&prefix, env, tool)
+}
+
+fn run_tool(
+    prefix: &Path,
+    mut env: BTreeMap<String, String>,
+    tool: &PrefixTool,
+) -> anyhow::Result<std::process::ExitStatus> {
+    std::fs::create_dir_all(prefix)
+        .with_context(|| format!("creating prefix {}", prefix.display()))?;
     let mut cmd = std::process::Command::new(umu_run()?);
     match tool {
         PrefixTool::Winecfg => {
@@ -413,6 +422,74 @@ pub fn run_prefix_tool(id: &GameId, tool: &PrefixTool) -> anyhow::Result<std::pr
         .env_remove("DISABLE_MANGOHUD")
         .env("MANGOHUD", "0");
     cmd.status().context("running umu-run")
+}
+
+/// A folder for a new prefix called after `name`, in the prefixes folder; one of its own.
+pub fn new_prefix_dir(prefixes_dir: &Path, name: &str) -> PathBuf {
+    let slug: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .collect();
+    let slug = slug
+        .split('-')
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let slug = if slug.is_empty() { "game".to_string() } else { slug };
+    (1..)
+        .map(|n| match n {
+            1 => prefixes_dir.join(&slug),
+            n => prefixes_dir.join(format!("{slug}-{n}")),
+        })
+        .find(|p| !p.exists())
+        .expect("endless")
+}
+
+/// The environment for a prefix that belongs to no library game yet, with the default Proton.
+fn free_prefix_env(prefix: &Path) -> BTreeMap<String, String> {
+    let name = prefix
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "game".into());
+    let proton = Global::load_or_import()
+        .ok()
+        .and_then(|g| g.defaults.proton)
+        .and_then(|name| match crate::components::Latest::from_value(&name) {
+            Some(latest) => latest.path().ok(),
+            None => crate::tools::resolve_proton(&name),
+        });
+    proton_env(None, prefix, proton, &GameId::new(Store::Local, name))
+}
+
+/// Makes an empty Wine prefix in `prefix`, ready for a game to be put into its `drive_c`,
+/// before anything ran in it. Blocking.
+pub fn create_prefix(prefix: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(prefix)
+        .with_context(|| format!("creating prefix {}", prefix.display()))?;
+    let status = std::process::Command::new(umu_run()?)
+        .args(["wineboot", "-u"])
+        .envs(free_prefix_env(prefix))
+        .env_remove("DISABLE_MANGOHUD")
+        .env("MANGOHUD", "0")
+        .status()
+        .context("running umu-run")?;
+    anyhow::ensure!(
+        prefix.join("drive_c/windows").is_dir(),
+        "Proton made no prefix in {} ({status})",
+        prefix.display()
+    );
+    Ok(())
+}
+
+/// Runs a file (a game's installer) in a prefix that belongs to no library game yet; the
+/// prefix is made first when it is not there. Blocking, until the program ends.
+pub fn run_in_prefix(prefix: &Path, file: &Path) -> anyhow::Result<std::process::ExitStatus> {
+    anyhow::ensure!(file.is_file(), "{} is not there", file.display());
+    run_tool(
+        prefix,
+        free_prefix_env(prefix),
+        &PrefixTool::Run(file.to_path_buf()),
+    )
 }
 
 /// Lets Wine set the game's prefix up again (`wineboot -u`); what is in it stays. Blocking.
@@ -512,6 +589,19 @@ pub(crate) fn natural_key(s: &str) -> Vec<(u64, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_prefixes_get_a_folder_of_their_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = new_prefix_dir(tmp.path(), "Hades II: Early Access");
+        assert_eq!(first, tmp.path().join("hades-ii-early-access"));
+        std::fs::create_dir(&first).unwrap();
+        assert_eq!(
+            new_prefix_dir(tmp.path(), "Hades II: Early Access"),
+            tmp.path().join("hades-ii-early-access-2")
+        );
+        assert_eq!(new_prefix_dir(tmp.path(), "ığ"), tmp.path().join("game"));
+    }
 
     #[test]
     fn prefers_cachyos_then_newest_ge() {

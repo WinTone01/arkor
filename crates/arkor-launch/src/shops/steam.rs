@@ -199,10 +199,7 @@ pub(super) fn install(id: &str, order: &Order) -> anyhow::Result<()> {
                 .and_then(|i| libraries_in(&root).into_iter().find(|l| l.index == i))
                 .filter(|l| l.mounted)
                 .map_or(root.clone(), |l| l.path);
-            let infos = arkor_stores::steam_library::parse_appinfo(
-                &std::fs::read(root.join("appcache/appinfo.vdf"))?,
-                &[appid].into(),
-            )?;
+            let infos = lib::app_infos(&root, &[appid].into())?;
             let info = infos.get(&appid).cloned().unwrap_or_default();
             let owner = lib::account().map(|(id, _)| id).unwrap_or_default();
             lib::write_install_manifest(&library, appid, &info, &owner)?;

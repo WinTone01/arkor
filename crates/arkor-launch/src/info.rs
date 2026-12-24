@@ -47,6 +47,8 @@ pub struct GameInfo {
     /// The source's page of the game.
     pub link: String,
     pub description: String,
+    /// The same in Turkish, once asked for (empty: Steam has none).
+    pub description_tr: Option<String>,
     pub genres: Vec<String>,
     /// How it is played: `Single-player`, `Co-op`, `Online PvP`…
     pub modes: Vec<String>,
@@ -73,6 +75,29 @@ pub struct GameInfo {
 }
 
 impl GameInfo {
+    /// The description in the user's language, or in English when there is none.
+    pub fn description_in(&self, language: arkor_core::Language) -> &str {
+        match (&self.description_tr, language) {
+            (Some(tr), arkor_core::Language::Tr) if !tr.is_empty() => tr,
+            _ => &self.description,
+        }
+    }
+
+    /// Steam's store page this came from.
+    fn steam_page(&self) -> Option<u64> {
+        self.link
+            .strip_prefix("https://store.steampowered.com/app/")?
+            .split('/')
+            .next()?
+            .parse()
+            .ok()
+    }
+
+    /// Whether Steam was not asked for the Turkish description yet.
+    pub fn wants_turkish(&self) -> bool {
+        self.description_tr.is_none() && self.steam_page().is_some()
+    }
+
     /// The year it came out, from `release` in any of the sources' forms.
     pub fn year(&self) -> Option<i32> {
         self.release
@@ -216,6 +241,36 @@ pub fn cached(id: &str) -> Option<Option<GameInfo>> {
         MISSING_TTL
     };
     (now().saturating_sub(c.at) < ttl).then_some(c.info)
+}
+
+/// Adds Steam's Turkish description to what is kept about the game `id`. Blocking (one
+/// request); `None` when there is nothing to add it to.
+pub fn add_turkish(id: &str) -> anyhow::Result<Option<GameInfo>> {
+    let Some(Some(mut info)) = cached(id) else {
+        return Ok(None);
+    };
+    let Some(appid) = info.steam_page().filter(|_| info.wants_turkish()) else {
+        return Ok(Some(info));
+    };
+    let body = get(&format!(
+        "https://store.steampowered.com/api/appdetails?appids={appid}&l=turkish"
+    ))?;
+    let v: serde_json::Value = serde_json::from_str(&body)?;
+    let d = &v[appid.to_string()];
+    // Steam says `null` when it was asked too often: not an answer to keep.
+    anyhow::ensure!(d["success"].is_boolean(), "Steam did not answer");
+    info.description_tr = Some(plain(
+        d["data"]["short_description"].as_str().unwrap_or_default(),
+    ));
+    // Its age stays: this is not a fresh look at the game.
+    if let Some(path) = dir().map(|d| d.join(format!("{id}.json")))
+        && let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(mut kept) = serde_json::from_str::<Cached>(&text)
+    {
+        kept.info = Some(info.clone());
+        let _ = std::fs::write(path, serde_json::to_vec(&kept)?);
+    }
+    Ok(Some(info))
 }
 
 /// Forgets what was kept about `id` (to look again).
@@ -421,6 +476,7 @@ pub(crate) fn steam_info(appid: u64, d: &serde_json::Value) -> GameInfo {
         source: "Steam".into(),
         link: format!("https://store.steampowered.com/app/{appid}"),
         description: plain(d["short_description"].as_str().unwrap_or_default()),
+        description_tr: None,
         genres: names(&d["genres"], "description"),
         modes,
         developers: strings(&d["developers"]),
@@ -527,6 +583,7 @@ pub(crate) fn vndb_info(vn: &serde_json::Value) -> GameInfo {
     GameInfo {
         source: "VNDB".into(),
         link: format!("https://vndb.org/{id}"),
+        description_tr: None,
         description: desc.trim().to_string(),
         genres: vn["tags"]
             .as_array()
@@ -706,6 +763,7 @@ pub(crate) fn igdb_info(g: &serde_json::Value) -> GameInfo {
     GameInfo {
         source: "IGDB".into(),
         link: g["url"].as_str().unwrap_or_default().to_string(),
+        description_tr: None,
         description: g["summary"].as_str().unwrap_or_default().to_string(),
         genres: names(&g["genres"]),
         modes: names(&g["game_modes"]),
@@ -911,6 +969,49 @@ mod tests {
             fold("Doom 2 - Hell on Earth")
         );
         assert_ne!(fold("Hollow Knight"), fold("Hollow Knight: Silksong"));
+    }
+
+    #[test]
+    fn descriptions_follow_the_language() {
+        use arkor_core::Language;
+        let mut i = GameInfo {
+            link: "https://store.steampowered.com/app/620".into(),
+            description: "Portals.".into(),
+            ..Default::default()
+        };
+        assert!(i.wants_turkish());
+        assert_eq!(i.description_in(Language::Tr), "Portals.");
+        i.description_tr = Some(String::new());
+        assert!(!i.wants_turkish(), "asked once, Steam has none");
+        assert_eq!(i.description_in(Language::Tr), "Portals.");
+        i.description_tr = Some("Portallar.".into());
+        assert_eq!(i.description_in(Language::Tr), "Portallar.");
+        assert_eq!(i.description_in(Language::En), "Portals.");
+        i.description_tr = None;
+        i.link = "https://vndb.org/v2002".into();
+        assert!(!i.wants_turkish());
+    }
+
+    /// Asks Steam (network), with a cache of its own.
+    #[test]
+    #[ignore]
+    fn adds_the_turkish_description() {
+        let tmp = tempfile::tempdir().unwrap();
+        // SAFETY: run on its own, by hand.
+        unsafe { std::env::set_var("XDG_CACHE_HOME", tmp.path()) };
+        let info = steam(620).unwrap().unwrap();
+        std::fs::create_dir_all(dir().unwrap()).unwrap();
+        let kept = Cached {
+            at: now() - 100,
+            info: Some(info.clone()),
+        };
+        let file = dir().unwrap().join("portal-2.json");
+        std::fs::write(&file, serde_json::to_vec(&kept).unwrap()).unwrap();
+        let tr = add_turkish("portal-2").unwrap().unwrap();
+        println!("{:?}", tr.description_tr);
+        assert_ne!(tr.description_tr.as_deref(), Some(""));
+        assert_eq!(tr.genres, info.genres);
+        assert_eq!(cached("portal-2").unwrap().unwrap(), tr);
     }
 
     #[test]

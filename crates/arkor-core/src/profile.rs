@@ -52,6 +52,9 @@ pub struct Profile {
     pub steam: SteamSettings,
     /// Whether the game's saves follow the store's cloud. `None` = as in Settings.
     pub cloud_saves: Option<bool>,
+    /// The folder the user named as the one this game keeps its saves in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_folder: Option<PathBuf>,
     /// The graphics card the game renders on, by its PCI address (`0000:03:00.0`), on
     /// computers with more than one. `None` = the system's choice.
     #[serde(skip_serializing_if = "Option::is_none")]

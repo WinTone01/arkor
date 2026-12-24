@@ -1,6 +1,8 @@
 //! The Steam account's games, read from what the Steam client keeps on disk: the library's
-//! picture cache (one folder per game in the library) and `appcache/appinfo.vdf` (names,
-//! kinds, install folders). No login of Arkor's own and no Web API key are needed.
+//! picture cache (one folder per game in the library) and what it knows about apps (names,
+//! kinds, install folders): `appcache/appinfo/appinfo_00.vdf` … `appinfo_ff.vdf`, or the one
+//! `appcache/appinfo.vdf` of clients before December 2026. No login of Arkor's own and no
+//! Web API key are needed.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,7 +12,7 @@ use anyhow::Context;
 use crate::steam::{library_folders, steam_roots};
 use crate::vdf;
 
-/// What appinfo.vdf says about an app.
+/// What Steam's app info says about an app.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AppInfo {
     pub name: String,
@@ -148,34 +150,165 @@ pub fn parse_appinfo(data: &[u8], wanted: &HashSet<u32>) -> anyhow::Result<HashM
                 data: &data[..end],
                 at: start + 60,
             };
-            // The root holds one map, "appinfo".
-            if e.u8() == Some(0x00) {
-                let _ = match &strings {
-                    Some(_) => e.u32().map(|_| ()),
-                    None => e.cstr().map(|_| ()),
-                };
-                if let Some(kv) = read_kv(&mut e, strings.as_deref(), 0) {
-                    out.insert(
-                        appid,
-                        AppInfo {
-                            name: kv.get(&["common", "name"]).unwrap_or_default().to_string(),
-                            kind: kv
-                                .get(&["common", "type"])
-                                .unwrap_or_default()
-                                .to_lowercase(),
-                            installdir: kv
-                                .get(&["config", "installdir"])
-                                .unwrap_or_default()
-                                .to_string(),
-                        },
-                    );
-                }
+            if let Some(info) = read_app(&mut e, strings.as_deref()) {
+                out.insert(appid, info);
             }
         }
         r.at = end;
     }
     Ok(out)
 }
+
+/// One app's key-values: the root holds one map, "appinfo".
+fn read_app(r: &mut Reader, strings: Option<&[String]>) -> Option<AppInfo> {
+    if r.u8()? != 0x00 {
+        return None;
+    }
+    match strings {
+        Some(_) => {
+            r.u32()?;
+        }
+        None => {
+            r.cstr()?;
+        }
+    }
+    let kv = read_kv(r, strings, 0)?;
+    let text = |path: &[&str]| kv.get(path).unwrap_or_default().to_string();
+    Some(AppInfo {
+        name: text(&["common", "name"]),
+        kind: text(&["common", "type"]).to_lowercase(),
+        installdir: text(&["config", "installdir"]),
+    })
+}
+
+const SHARD_MAGIC: u32 = 0x0756_442a;
+const SHARD_HEADER: usize = 44;
+const SHARD_ENTRY: usize = 80;
+/// The checksum before each app's key-values.
+const SHARD_SUM: usize = 20;
+
+/// Reads one file of the `appinfo` folder (format 42): a header, one 80-byte entry per app
+/// (its id, where its part is and how long it is), the key names, then each app's part: a
+/// checksum and its key-values.
+fn parse_shard(data: &[u8], wanted: &HashSet<u32>) -> anyhow::Result<HashMap<u32, AppInfo>> {
+    let at = |offset: usize| {
+        Reader { data, at: offset }
+            .u32()
+            .map(|v| v as usize)
+            .context("short appinfo")
+    };
+    let magic = at(0)? as u32;
+    anyhow::ensure!(magic == SHARD_MAGIC, "unknown appinfo format {magic:#x}");
+    let (apps, index, names, names_len) = (at(16)?, at(20)?, at(24)?, at(28)?);
+    anyhow::ensure!(
+        apps.checked_mul(SHARD_ENTRY) == Some(index) && SHARD_HEADER + index <= data.len(),
+        "bad appinfo index"
+    );
+    let entries: Vec<(u32, usize, usize)> = data[SHARD_HEADER..SHARD_HEADER + index]
+        .chunks_exact(SHARD_ENTRY)
+        .filter_map(|e| {
+            let mut r = Reader { data: e, at: 0 };
+            Some((r.u32()?, r.u32()? as usize, r.u32()? as usize))
+        })
+        .filter(|(id, _, _)| wanted.is_empty() || wanted.contains(id))
+        .collect();
+    if entries.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut t = Reader {
+        data,
+        at: SHARD_HEADER + index,
+    };
+    let mut table = Vec::with_capacity(names.min(1 << 16));
+    for _ in 0..names {
+        table.push(t.cstr().context("bad string table")?);
+    }
+    let body = data
+        .get(SHARD_HEADER + index + names_len..)
+        .context("cut appinfo")?;
+    let infos: HashMap<u32, AppInfo> = entries
+        .into_iter()
+        .filter_map(|(id, from, len)| {
+            let data = body.get(from..from.checked_add(len)?)?;
+            let mut r = Reader {
+                data,
+                at: SHARD_SUM,
+            };
+            Some((id, read_app(&mut r, Some(&table))?))
+        })
+        .collect();
+    // Apps that are there but not understood are a new format, not an empty library.
+    anyhow::ensure!(!infos.is_empty(), "no app in it could be read");
+    Ok(infos)
+}
+
+/// What the Steam in `root` knows about the apps in `wanted` (all when empty). A file that
+/// cannot be read costs only its own apps; an error when none could be.
+pub fn app_infos(root: &Path, wanted: &HashSet<u32>) -> anyhow::Result<HashMap<u32, AppInfo>> {
+    let cache = root.join("appcache");
+    let mut out = HashMap::new();
+    let (mut read, mut problem) = (false, None);
+    for e in std::fs::read_dir(cache.join("appinfo"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = e.path();
+        if path.extension().is_none_or(|x| x != "vdf") {
+            continue;
+        }
+        let parsed = std::fs::read(&path)
+            .map_err(Into::into)
+            .and_then(|d| parse_shard(&d, wanted));
+        match parsed {
+            Ok(infos) => {
+                read = true;
+                out.extend(infos);
+            }
+            Err(e) => problem = Some(e),
+        }
+    }
+    if read {
+        return Ok(out);
+    }
+    match std::fs::read(cache.join("appinfo.vdf")) {
+        Ok(data) => parse_appinfo(&data, wanted),
+        Err(e) => Err(problem.unwrap_or_else(|| e.into())),
+    }
+    .context(UNREADABLE)
+}
+
+/// Takes out what Steam says is a program, a soundtrack or a video, not a game. An app
+/// Steam's app info does not know stays.
+pub(crate) fn drop_programs(games: &mut Vec<arkor_core::Game>) {
+    let ids: HashSet<u32> = games.iter().filter_map(|g| g.id.id.parse().ok()).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let mut kinds: HashMap<u32, String> = HashMap::new();
+    for root in steam_roots() {
+        for (id, info) in app_infos(&root, &ids).unwrap_or_default() {
+            kinds.entry(id).or_insert(info.kind);
+        }
+    }
+    games.retain(|g| {
+        g.id.id
+            .parse()
+            .ok()
+            .and_then(|id: u32| kinds.get(&id))
+            .is_none_or(|kind| is_playable(kind))
+    });
+}
+
+fn is_playable(kind: &str) -> bool {
+    !matches!(
+        kind,
+        "application" | "tool" | "config" | "music" | "video" | "series" | "episode" | "hardware"
+    )
+}
+
+/// What an error says when Steam's app info could not be read.
+pub const UNREADABLE: &str = "Steam's list of games could not be read";
 
 /// The Steam folder in use (the first one found).
 pub fn root() -> Option<PathBuf> {
@@ -206,17 +339,22 @@ pub fn account() -> Option<(String, String)> {
 }
 
 /// The games in the account's library: the apps Steam keeps library pictures for, that
-/// appinfo calls games. Sorted by name.
+/// its app info calls games. Sorted by name.
 pub fn games() -> anyhow::Result<Vec<(u32, AppInfo)>> {
-    let root = root().context("Steam is not installed")?;
+    games_in(&root().context("Steam is not installed")?)
+}
+
+fn games_in(root: &Path) -> anyhow::Result<Vec<(u32, AppInfo)>> {
     let ids: HashSet<u32> = std::fs::read_dir(root.join("appcache/librarycache"))
         .context("Steam has no library cache yet (open Steam once)")?
         .flatten()
         .filter_map(|e| e.file_name().to_str()?.parse().ok())
         .collect();
-    let data = std::fs::read(root.join("appcache/appinfo.vdf")).context("reading appinfo.vdf")?;
-    let infos = parse_appinfo(&data, &ids)?;
-    let mut out: Vec<(u32, AppInfo)> = infos
+    // `app_infos` takes no ids as all of them.
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut out: Vec<(u32, AppInfo)> = app_infos(root, &ids)?
         .into_iter()
         .filter(|(id, i)| i.kind == "game" && !i.name.is_empty() && !is_runtime(*id, &i.name))
         .collect();
@@ -447,6 +585,71 @@ mod tests {
     }
 
     #[test]
+    fn programs_are_not_games() {
+        for kind in ["game", "demo", "beta", "mod", ""] {
+            assert!(is_playable(kind), "{kind}");
+        }
+        for kind in ["application", "tool", "music"] {
+            assert!(!is_playable(kind), "{kind}");
+        }
+    }
+
+    /// The same app as a file of the `appinfo` folder.
+    fn shard() -> Vec<u8> {
+        let old = sample();
+        let table = u64::from_le_bytes(old[8..16].try_into().unwrap()) as usize;
+        // Past the file's header and the app's: up to the closing zero id.
+        let kv = &old[16 + 8 + 60..table - 4];
+        let names = &old[table + 4..];
+        let mut out = Vec::new();
+        for v in [SHARD_MAGIC, 1, 0x6c, 256, 1, 80, 6, names.len() as u32] {
+            out.extend(v.to_le_bytes());
+        }
+        out.resize(SHARD_HEADER, 0);
+        for v in [620, 0, (SHARD_SUM + kv.len()) as u32] {
+            out.extend(v.to_le_bytes());
+        }
+        out.resize(SHARD_HEADER + SHARD_ENTRY, 0);
+        out.extend(names);
+        out.extend([0xab; SHARD_SUM]);
+        out.extend(kv);
+        out
+    }
+
+    #[test]
+    fn reads_the_folder_and_the_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("appcache");
+        std::fs::create_dir_all(cache.join("librarycache/620")).unwrap();
+        let names = || -> Vec<String> {
+            games_in(tmp.path())
+                .unwrap()
+                .into_iter()
+                .map(|(_, i)| i.name)
+                .collect()
+        };
+        let error = games_in(tmp.path()).unwrap_err();
+        assert!(format!("{error:#}").contains(UNREADABLE));
+        std::fs::write(cache.join("appinfo.vdf"), sample()).unwrap();
+        assert_eq!(names(), ["Portal 2"]);
+        std::fs::remove_file(cache.join("appinfo.vdf")).unwrap();
+        std::fs::create_dir(cache.join("appinfo")).unwrap();
+        std::fs::write(cache.join("appinfo/appinfo_6c.vdf"), shard()).unwrap();
+        // One broken file does not take the others with it.
+        std::fs::write(cache.join("appinfo/appinfo_00.vdf"), b"broken").unwrap();
+        assert_eq!(names(), ["Portal 2"]);
+    }
+
+    #[test]
+    fn a_cut_file_is_an_error_not_a_crash() {
+        let whole = shard();
+        for n in 0..whole.len() {
+            let _ = parse_shard(&whole[..n], &HashSet::new());
+        }
+        assert_eq!(parse_shard(&whole, &HashSet::new()).unwrap().len(), 1);
+    }
+
+    #[test]
     fn writes_a_manifest_once() {
         let tmp = tempfile::tempdir().unwrap();
         let info = AppInfo {
@@ -471,5 +674,6 @@ mod tests {
             games.iter().take(5).collect::<Vec<_>>()
         );
         println!("account known: {}", account().is_some());
+        assert!(!games.is_empty());
     }
 }

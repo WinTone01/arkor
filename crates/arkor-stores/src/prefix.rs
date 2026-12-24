@@ -87,6 +87,21 @@ pub fn find_executables(prefix: &Path) -> Vec<Candidate> {
     }
     if let Ok(users) = std::fs::read_dir(drive_c.join("users")) {
         for user in users.flatten() {
+            // Games copied onto the prefix's desktop (or beside it) by hand.
+            for place in ["Desktop", "Documents", "Downloads"] {
+                for e in std::fs::read_dir(user.path().join(place))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    // Wine links these to the user's own folders: those are left alone.
+                    if e.file_type().is_ok_and(|t| t.is_dir())
+                        && !user.path().join(place).is_symlink()
+                    {
+                        walk(&e.path(), 4, &mut found);
+                    }
+                }
+            }
             if let Ok(items) = std::fs::read_dir(user.path().join("Desktop")) {
                 for item in items.flatten() {
                     let path = item.path();
