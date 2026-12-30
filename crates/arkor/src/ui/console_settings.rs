@@ -893,16 +893,16 @@ impl Library {
                 "Lossless Scaling uygulamasının kare üretimi (Steam'den satın alınır).",
             ),
             GameOpt::LsfgMultiplier => t(
-                "2x doubles the frame rate, 3x triples it.",
-                "2x kare hızını ikiye, 3x üçe katlar.",
+                "2x doubles the frame rate and is the safest. Higher is smoother but adds delay. Changes at once in the game.",
+                "2x kare hızını ikiye katlar ve en güvenlisidir. Yükseldikçe akıcılık ve gecikme artar. Oyunda hemen uygulanır.",
             ),
             GameOpt::LsfgFlow => t(
-                "Lower is faster, higher looks better.",
-                "Düşük daha hızlı, yüksek daha güzel görünür.",
+                "How finely motion is measured. Lower it if the game slows down. Changes at once in the game.",
+                "Hareketin ne kadar ayrıntılı ölçüleceği. Oyun yavaşlıyorsa düşür. Oyunda hemen uygulanır.",
             ),
             GameOpt::LsfgPerformance => t(
-                "Lighter, for weaker graphics cards.",
-                "Daha hafif, zayıf ekran kartları için.",
+                "A lighter model for weaker graphics cards; frames look slightly worse. Changes at once in the game.",
+                "Zayıf ekran kartları için hafif model; kareler biraz daha kötü görünür. Oyunda hemen uygulanır.",
             ),
             GameOpt::Mako => t(
                 "Free frame generation and upscaling.",

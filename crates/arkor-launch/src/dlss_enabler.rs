@@ -13,6 +13,8 @@ use crate::optiscaler::{Manifest, Mod};
 const LISTING: &str =
     "https://api.github.com/repos/benjamimgois/OptiScaler-builds/contents/de?ref=nightly-action";
 pub const DLL: &str = "version.dll";
+/// The names it can load as, its usual one first.
+pub const PROXIES: [&str; 3] = ["version", "winmm", "dbghelp"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Build {
@@ -126,13 +128,19 @@ pub fn install(
     version: &str,
     source: &Path,
     target_dir: &Path,
+    proxy: &str,
 ) -> anyhow::Result<Manifest> {
+    anyhow::ensure!(
+        PROXIES.contains(&proxy),
+        "DLSS Enabler loads as version, winmm or dbghelp, not {proxy}"
+    );
     anyhow::ensure!(
         Manifest::load_mod(Mod::Anr, id)?.is_none(),
         "ANR FG is installed in this game; remove it first"
     );
-    let files = vec![(source.join(DLL), PathBuf::from(DLL))];
-    crate::optiscaler::install_files(Mod::DlssEnabler, id, version, files, target_dir, DLL)
+    let dll = format!("{proxy}.dll");
+    let files = vec![(source.join(DLL), PathBuf::from(&dll))];
+    crate::optiscaler::install_files(Mod::DlssEnabler, id, version, files, target_dir, &dll)
 }
 
 pub fn uninstall(id: &GameId) -> anyhow::Result<()> {
@@ -187,11 +195,11 @@ mod tests {
 
         let id = GameId::new(arkor_core::Store::Local, "de-conflict");
         crate::optiscaler::install(&id, "v1", &opti, &game, "version").unwrap();
-        let err = install(&id, "4.9.0", &src, &game).unwrap_err().to_string();
+        let err = install(&id, "4.9.0", &src, &game, "version").unwrap_err().to_string();
         assert!(err.contains("already uses version.dll"), "{err}");
         crate::optiscaler::uninstall(&id).unwrap();
 
-        install(&id, "4.9.0", &src, &game).unwrap();
+        install(&id, "4.9.0", &src, &game, "version").unwrap();
         assert_eq!(std::fs::read_to_string(game.join(DLL)).unwrap(), "de");
         assert_eq!(crate::optiscaler::installed_proxies(&id), ["version"]);
         uninstall(&id).unwrap();

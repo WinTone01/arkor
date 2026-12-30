@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use arkor_core::GameId;
 use arkor_core::library::{GameKind, LibraryGame, NewGame};
 use arkor_launch::covers::{self, SgdbImage};
 use arkor_launch::launchers;
@@ -29,6 +30,8 @@ pub(super) struct LibState {
     /// The programs of a prefix being imported.
     prefix: Option<PathBuf>,
     candidates: Vec<prefix::Candidate>,
+    /// Games added from a file or a prefix start in the sandbox.
+    sandbox: bool,
     /// The library's order.
     sort: Sort,
     /// SteamGridDB's covers for a game, by its entry.
@@ -195,6 +198,19 @@ impl Library {
                 ),
             ],
         )];
+        let mut sandbox = line(
+            Act::AddSandbox,
+            "shield",
+            self.tr("Run it in a sandbox", "Yalıtılmış modda çalıştır"),
+            Value::Switch(self.console.lib.sandbox),
+        );
+        sandbox.items[0].sub = self
+            .tr(
+                "For a game you do not trust: choose its program after this. It cannot see your files or go online.",
+                "Güvenmediğin oyun için: bunu açıp programını seç. Oyun senin dosyalarını göremez, internete çıkamaz.",
+            )
+            .into();
+        rows.push(sandbox);
         // A prefix that was chosen: its programs.
         if let Some(dir) = &self.console.lib.prefix {
             let mut first = true;
@@ -344,12 +360,30 @@ impl Library {
     }
 
     /// Adds a game and says so; its cover is looked for.
-    fn console_add(&mut self, new: NewGame, cx: &mut Context<Self>) {
+    fn console_add(&mut self, new: NewGame, cx: &mut Context<Self>) -> Option<GameId> {
         let name = new.name.clone();
-        if let Some(id) = self.add_entry(new, cx) {
+        let id = self.add_entry(new, cx);
+        if let Some(id) = &id {
             self.auto_cover(&id.id, cx);
             self.cue(Cue::Done);
             self.status = Some(format!("{} {name}", self.tr("Added:", "Eklendi:")).into());
+        }
+        id
+    }
+
+    /// Adds a game chosen by its program, in the sandbox when that is switched on (not one an
+    /// emulator plays: the emulator's own settings would be hidden).
+    fn console_add_own(&mut self, new: NewGame, cx: &mut Context<Self>) {
+        let own = matches!(new.kind, GameKind::Windows | GameKind::Linux);
+        let Some(id) = self.console_add(new, cx) else {
+            return;
+        };
+        if self.console.lib.sandbox && own {
+            let mut profile = arkor_core::Profile::load(&id).unwrap_or_default();
+            profile.sandbox.enabled = true;
+            let r = profile.save(&id);
+            self.report(r);
+            self.console.lib.sandbox = false;
         }
     }
 
@@ -587,12 +621,13 @@ impl Library {
                 };
                 let mut new = NewGame::windows(prefix::suggested_name(&c.path), c.path.clone());
                 new.prefix = self.console.lib.prefix.clone();
-                self.console_add(new, cx);
+                self.console_add_own(new, cx);
             }
             Act::AddFile(path) => {
                 self.console.overlay = None;
-                self.console_add(new_game(&path), cx);
+                self.console_add_own(new_game(&path), cx);
             }
+            Act::AddSandbox => self.console.lib.sandbox = !self.console.lib.sandbox,
             Act::AddLauncher(id) => self.install_launcher(id, cx),
             Act::EditGame(entry) => self.edit_menu(&entry),
             Act::Favorite(entry) => {

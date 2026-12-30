@@ -212,6 +212,7 @@ impl Library {
             | Act::AddFound(_)
             | Act::AddCandidate(_)
             | Act::AddFile(_)
+            | Act::AddSandbox
             | Act::AddLauncher(_)
             | Act::EditGame(_)
             | Act::Favorite(_)

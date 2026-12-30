@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use arkor_core::profile::LSFG_MULTIPLIER_RANGE;
 use arkor_core::{Game, LsfgMode, Store};
 use arkor_launch::optiscaler::{self, Manifest, PROXY_DLLS};
+use arkor_launch::proxy;
 use arkor_launch::tools;
 use gpui::{Context, Div, PathPromptOptions, SharedString, Window, div, prelude::*, px};
 
@@ -13,7 +14,7 @@ use super::{Library, Selection};
 
 /// Machine facts (scanned once) plus OptiScaler state for the selected game.
 /// Layers that have their own card; "Other Vulkan layers" lists the rest.
-pub(super) const HANDLED_LAYERS: [&str; 9] = [
+pub(super) const HANDLED_LAYERS: [&str; 10] = [
     "AFMF_ENABLE",
     "VKNEMU",
     "ENABLE_MAKO",
@@ -21,6 +22,7 @@ pub(super) const HANDLED_LAYERS: [&str; 9] = [
     "ENABLE_VKSUMI",
     "ENABLE_VKBASALT",
     "MANGOHUD",
+    "ENABLE_LSFGVK",
     "LSFGVK_ENV",
     "ENABLE_LSFG",
 ];
@@ -41,8 +43,9 @@ pub(super) struct GameTools {
     pub(super) de_manifest: Option<Manifest>,
     pub(super) rs_manifest: Option<Manifest>,
     pub(super) rs_downloaded: Option<(String, PathBuf)>,
-    pub(super) rs_proxy: &'static str,
-    pub(super) rs_32bit: bool,
+    /// The name and kind picked for ReShade (`None`: what the game's program suggests).
+    pub(super) rs_proxy: Option<&'static str>,
+    pub(super) rs_32bit: Option<bool>,
     pub(super) vkbasalt_installed: bool,
     /// Arkor-installed copies of `layers::TOOLS`, in order.
     pub(super) layer_tools: [bool; 4],
@@ -67,12 +70,17 @@ pub(super) struct GameTools {
     pub(super) de_downloaded: Option<(String, PathBuf)>,
     pub(super) anr_manifest: Option<Manifest>,
     pub(super) anr_downloaded: Option<(String, PathBuf)>,
-    /// The proxy name picked for ANR FG (`None`: what the game folder suggests).
+    /// The names picked for ANR FG and DLSS Enabler (`None`: the suggested one).
     pub(super) anr_proxy: Option<&'static str>,
+    pub(super) de_proxy: Option<&'static str>,
     /// Folders holding the game's likely main executables, best first.
     pub(super) folders: Vec<PathBuf>,
     pub(super) target: Option<PathBuf>,
-    pub(super) proxy: &'static str,
+    /// The name picked for OptiScaler (`None`: the suggested one).
+    pub(super) proxy: Option<&'static str>,
+    /// What the program in the chosen folder looks like, and the folder being looked at.
+    pub(super) look: Option<(PathBuf, proxy::Look)>,
+    pub(super) looking: Option<PathBuf>,
     pub(super) busy: Option<&'static str>,
     pub(super) error: Option<String>,
     pub(super) exe_cache: std::cell::RefCell<std::collections::HashMap<PathBuf, Vec<PathBuf>>>,
@@ -120,8 +128,8 @@ impl GameTools {
             de_manifest: None,
             rs_manifest: None,
             rs_downloaded: None,
-            rs_proxy: "dxgi",
-            rs_32bit: false,
+            rs_proxy: None,
+            rs_32bit: None,
             vkbasalt_installed: tools::vkbasalt_installed(),
             opti_channel: optiscaler::Channel::Stable,
             sl_manifest: None,
@@ -143,9 +151,12 @@ impl GameTools {
             anr_manifest: None,
             anr_downloaded: None,
             anr_proxy: None,
+            de_proxy: None,
             folders: Vec::new(),
             target: None,
-            proxy: PROXY_DLLS[0],
+            proxy: None,
+            look: None,
+            looking: None,
             busy: None,
             error: None,
             exe_cache: Default::default(),
@@ -177,6 +188,9 @@ impl GameTools {
         self.anr_manifest = arkor_launch::anr::manifest(&game.id);
         self.anr_downloaded = arkor_launch::anr::downloaded().into_iter().next();
         self.anr_proxy = None;
+        self.de_proxy = None;
+        self.rs_proxy = None;
+        self.rs_32bit = None;
         self.folders.clear();
         if let Some(dir) = &game.install_dir {
             for exe in arkor_stores::prefix::game_executables(dir) {
@@ -191,7 +205,9 @@ impl GameTools {
             }
         }
         self.target = self.folders.first().cloned();
-        self.proxy = PROXY_DLLS[0];
+        self.proxy = None;
+        self.look = None;
+        self.looking = None;
         self.busy = None;
         self.error = None;
     }
@@ -1270,13 +1286,17 @@ impl Library {
             return;
         };
         let id = game.id.clone();
-        let proxy = self.tools.proxy;
+        let picked = self.tools.proxy;
         self.tools.busy = Some(self.t().opti_install);
+        self.tools.error = None;
         cx.notify();
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let result = bg
-                .spawn(async move { optiscaler::install(&id, &tag, &source, &target, proxy) })
+                .spawn(async move {
+                    let proxy = proxy_or_suggested(picked, &id, &target, &PROXY_DLLS)?;
+                    optiscaler::install(&id, &tag, &source, &target, proxy)
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.tools.busy = None;
@@ -1562,6 +1582,11 @@ impl Library {
                 ),
         );
 
+        card = card.child(widgets::label(self.tr(
+            "While the game runs, the multiplier, flow scale, performance mode and switching it off or on take effect at once. The other settings take effect the next time the game starts. A game started with this off must be started again.",
+            "Oyun açıkken çarpan, akış ölçeği, performans modu ve açıp kapatma hemen uygulanır. Diğer ayarlar oyunun bir sonraki açılışında geçerli olur. Oyun bu ayar kapalıyken başlatıldıysa yeniden başlatman gerekir.",
+        )));
+
         // Multiplier: one click per value.
         let mut mults = div().flex().gap_2();
         for v in LSFG_MULTIPLIER_RANGE.0..=LSFG_MULTIPLIER_RANGE.1 {
@@ -1589,30 +1614,35 @@ impl Library {
                 ),
             );
         }
+        // Each setting under its name and what it does.
+        let setting = |name: &'static str, what: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().font_weight(gpui::FontWeight::MEDIUM).child(name))
+                .child(widgets::label(what))
+        };
         card = card
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t.lsfg_multiplier),
-                    )
-                    .child(mults),
+                setting(
+                    t.lsfg_multiplier,
+                    self.tr(
+                        "How many frames you see for each frame the game draws. 2x adds one generated frame and is the safest choice. Higher looks smoother, but loads the graphics card more, adds delay and shows more errors around moving things. Best when the game itself already runs at 40 to 60 FPS.",
+                        "Oyunun çizdiği her kareye karşılık kaç kare göreceğin. 2x araya bir kare ekler ve en güvenli seçimdir. Yükseldikçe görüntü akıcılaşır, ama ekran kartı daha çok yorulur, gecikme artar ve hareketli şeylerin çevresinde bozulma çoğalır. Oyun kendi başına 40-60 FPS veriyorsa en iyi sonucu verir.",
+                    ),
+                )
+                .child(mults),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t.lsfg_flow_scale),
-                    )
-                    .child(flows),
+                setting(
+                    t.lsfg_flow_scale,
+                    self.tr(
+                        "The resolution motion is measured at to make the new frames. 100% is the cleanest. Lower it if the game slows down with frame generation on; 75% or less suits 1440p and 4K screens. Going too low makes moving things smear.",
+                        "Yeni kareleri üretirken hareketin hangi çözünürlükte ölçüleceği. %100 en temiz görüntüyü verir. Kare üretimi açıkken oyun yavaşlıyorsa düşür; 1440p ve 4K ekranlarda %75 ve altı uygundur. Çok düşürürsen hareketli şeyler dağılır.",
+                    ),
+                )
+                .child(flows),
             )
             .child(
                 widgets::switch_row(
@@ -1658,7 +1688,11 @@ impl Library {
                 );
             }
             card = card
-                .child(widgets::label(self.tr("Game process", "Oyun süreci")))
+                .child(
+                    div()
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(self.tr("Game process", "Oyun süreci")),
+                )
                 .child(widgets::label(if lsfg.processes.is_empty() {
                     self.tr(
                         "Not set: frame generation applies to every program the launch starts, including launchers like Ubisoft Connect. Pick the game's .exe so only the game gets it.",
@@ -1681,7 +1715,13 @@ impl Library {
                 )
             };
             card = card
-                .child(widgets::label(self.tr("Frame pacing", "Kare zamanlaması")))
+                .child(setting(
+                    self.tr("Frame pacing", "Kare zamanlaması"),
+                    self.tr(
+                        "How the frames are spread over time. Vsync shows them at even intervals with the screen and suits most games. None shows them as soon as they are ready: less delay, but it can stutter or tear.",
+                        "Karelerin zamana nasıl yayılacağı. Vsync kareleri ekranla uyumlu, eşit aralıklarla gösterir ve çoğu oyuna uyar. Yok seçilirse kareler hazır olur olmaz gösterilir: gecikme azalır, ama takılma ya da görüntü yırtılması olabilir.",
+                    ),
+                ))
                 .child(
                     div()
                         .flex()
@@ -1699,8 +1739,8 @@ impl Library {
                         "lsfg-present",
                         self.tr("Override present mode", "Present modunu yönet"),
                         self.tr(
-                            "Recommended; let lsfg-vk pick the swapchain mode",
-                            "Önerilir; swapchain modunu lsfg-vk seçsin",
+                            "lsfg-vk decides how frames are handed to the screen instead of the game. Leave it on; turn it off only if the picture freezes or flickers.",
+                            "Karelerin ekrana nasıl gönderileceğine oyun yerine lsfg-vk karar verir. Açık bırak; yalnızca görüntü donar ya da titrerse kapat.",
                         ),
                         lsfg.override_present_mode,
                     )
@@ -1713,8 +1753,8 @@ impl Library {
                         "lsfg-fp16",
                         self.tr("Half precision (FP16)", "Yarım hassasiyet (FP16)"),
                         self.tr(
-                            "Faster; turn off if you see artifacts",
-                            "Daha hızlı; bozulma görürsen kapat",
+                            "Generates frames with smaller numbers: faster, and the picture looks the same on most cards. Turn it off if you see wrong colours or broken frames.",
+                            "Kareleri daha küçük sayılarla hesaplar: daha hızlıdır ve çoğu kartta görüntü aynı kalır. Yanlış renkler ya da bozuk kareler görürsen kapat.",
                         ),
                         lsfg.fp16,
                     )
@@ -1731,7 +1771,8 @@ impl Library {
         card
     }
 
-    pub(super) fn render_optiscaler(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_optiscaler(&mut self, cx: &mut Context<Self>) -> Div {
+        self.look_at_game(cx);
         let t = self.t();
         let tools = &self.tools;
         let mut card = widgets::section("OptiScaler").child(widgets::label(t.opti_hint));
@@ -1803,20 +1844,13 @@ impl Library {
             if tools.folders.is_empty() && tools.target.is_none() {
                 folders = folders.child(widgets::label(t.opti_no_folder));
             }
-            let mut proxies = div().flex().flex_wrap().gap_2();
-            for (ix, proxy) in PROXY_DLLS.into_iter().enumerate() {
-                proxies = proxies.child(
-                    widgets::chip(
-                        ("opti-proxy", ix),
-                        format!("{proxy}.dll"),
-                        tools.proxy == proxy,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tools.proxy = proxy;
-                        cx.notify();
-                    })),
-                );
-            }
+            let proxies = self.render_proxies(
+                "opti-proxy",
+                &PROXY_DLLS,
+                tools.proxy,
+                |t, p| t.proxy = Some(p),
+                cx,
+            );
             let version = tools
                 .downloaded
                 .as_ref()
@@ -1833,7 +1867,6 @@ impl Library {
                 )
                 .child(widgets::label(t.opti_proxy))
                 .child(proxies)
-                .child(widgets::label(t.opti_proxy_hint))
                 .child(
                     div()
                         .flex()
@@ -1957,11 +1990,31 @@ impl Library {
         ) else {
             return;
         };
-        match arkor_launch::dlss_enabler::install(&id, &version, &source, &target) {
-            Ok(m) => self.tools.de_manifest = Some(m),
-            Err(e) => self.tools.error = Some(format!("{e:#}")),
-        }
-        cx.notify();
+        let picked = self.tools.de_proxy;
+        self.tools.error = None;
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let of = id.clone();
+            let result = bg
+                .spawn(async move {
+                    use arkor_launch::dlss_enabler::{PROXIES, install};
+                    let proxy = proxy_or_suggested(picked, &id, &target, &PROXIES)?;
+                    install(&id, &version, &source, &target, proxy)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Another game's page is open by now.
+                if this.selected_id().as_ref() != Some(&of) {
+                    return;
+                }
+                match result {
+                    Ok(m) => this.tools.de_manifest = Some(m),
+                    Err(e) => this.tools.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn de_remove(&mut self, cx: &mut Context<Self>) {
@@ -1974,8 +2027,12 @@ impl Library {
     }
 
     pub(super) fn render_dlss_enabler(&mut self, cx: &mut Context<Self>) -> Div {
+        self.look_at_game(cx);
         let mut card = widgets::section("DLSS Enabler");
         let tools = &self.tools;
+        if let Some(err) = &tools.error {
+            card = card.child(warning(err.clone()));
+        }
         if let Some(m) = &tools.de_manifest {
             return card
                 .child(div().text_sm().child(format!(
@@ -2009,7 +2066,17 @@ impl Library {
                 ),
             ),
             Some((version, _)) => match &tools.target {
-                Some(target) => card.child(widgets::label(short_dir(target))).child(
+                Some(target) => card
+                    .child(widgets::label(short_dir(target)))
+                    .child(widgets::label(self.t().opti_proxy))
+                    .child(self.render_proxies(
+                        "de-proxy",
+                        &arkor_launch::dlss_enabler::PROXIES,
+                        tools.de_proxy,
+                        |t, p| t.de_proxy = Some(p),
+                        cx,
+                    ))
+                    .child(
                     div().flex().child(
                         widgets::primary_button(
                             "de-install",
@@ -2032,11 +2099,7 @@ impl Library {
         let Some(id) = self.selected_id() else { return };
         let target = self.tools.target.clone();
         let downloaded = self.tools.anr_downloaded.clone();
-        let proxy = match (self.tools.anr_proxy, &target) {
-            (Some(p), _) => p,
-            (None, Some(dir)) => anr::default_proxy(dir),
-            (None, None) => "dxgi",
-        };
+        let picked = self.tools.anr_proxy;
         self.tools.busy = Some("…");
         self.tools.error = None;
         cx.notify();
@@ -2056,6 +2119,8 @@ impl Library {
                                     downloaded,
                                     "ANR FG is not downloaded",
                                 )?;
+                                let proxy =
+                                    proxy_or_suggested(picked, &id, &target, &anr::PROXIES)?;
                                 anr::install(&id, &v, &src, &target, proxy).map(Some)
                             }
                         }
@@ -2082,6 +2147,7 @@ impl Library {
 
     pub(super) fn render_anr(&mut self, cx: &mut Context<Self>) -> Div {
         use arkor_launch::anr;
+        self.look_at_game(cx);
         let tools = &self.tools;
         let mut card = widgets::section("ANR FG").child(widgets::label(self.tr(
             "Apex Neural Rendering: AI frame generation that takes the place of DLSS frame generation, on NVIDIA, AMD and Intel cards. It comes with its own OptiScaler, so Arkor's OptiScaler, DLSS Enabler and DLSS-NR cannot be in the same game. In beta.",
@@ -2156,34 +2222,19 @@ impl Library {
                     })),
             );
         }
-        let suggested = anr::default_proxy(&target);
-        let chosen = tools.anr_proxy.unwrap_or(suggested);
-        let mut proxies = div().flex().flex_wrap().gap_2();
-        for (ix, p) in anr::PROXIES.into_iter().enumerate() {
-            let label = if p == suggested {
-                format!("{p}.dll · {}", self.tr("suggested", "önerilen"))
-            } else {
-                format!("{p}.dll")
-            };
-            proxies = proxies.child(
-                widgets::chip(("anr-proxy", ix), label, chosen == p).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.tools.anr_proxy = Some(p);
-                        cx.notify();
-                    },
-                )),
-            );
-        }
+        let proxies = self.render_proxies(
+            "anr-proxy",
+            &anr::PROXIES,
+            tools.anr_proxy,
+            |t, p| t.anr_proxy = Some(p),
+            cx,
+        );
         card.child(widgets::subheading(self.tr(
             "The folder with the game's program",
             "Oyunun programının olduğu klasör",
         )))
         .child(folders)
         .child(widgets::subheading(self.tr("Loads as", "Yüklenme adı")))
-        .child(widgets::label(self.tr(
-            "dxgi for DirectX games, winmm for Vulkan games. Arkor suggests the right one; change it only if the game already uses that name for another mod.",
-            "DirectX oyunları için dxgi, Vulkan oyunları için winmm. Arkor doğru olanı önerir; yalnızca oyun bu adı başka bir mod için zaten kullanıyorsa değiştir.",
-        )))
         .child(proxies)
         .child(
             div().flex().child(
@@ -2194,6 +2245,196 @@ impl Library {
                 .on_click(cx.listener(|this, _, _, cx| this.anr_job("install", cx))),
             ),
         )
+    }
+}
+
+/// The name the player picked for a mod, else the one its game suggests. Blocking.
+fn proxy_or_suggested(
+    picked: Option<&'static str>,
+    id: &arkor_core::GameId,
+    target: &std::path::Path,
+    names: &[&'static str],
+) -> anyhow::Result<&'static str> {
+    match picked {
+        Some(p) => Ok(p),
+        None => proxy::suggest(id, target, names),
+    }
+}
+
+impl GameTools {
+    /// Which of a mod's names the game's other mods or files use.
+    fn names_in_use(
+        &self,
+        target: &std::path::Path,
+        names: &[&'static str],
+    ) -> Vec<(&'static str, proxy::By)> {
+        let mods: Vec<(&'static str, &str)> = [
+            ("OptiScaler", &self.manifest),
+            ("DLSS Enabler", &self.de_manifest),
+            ("ReShade", &self.rs_manifest),
+            ("ANR FG", &self.anr_manifest),
+        ]
+        .into_iter()
+        .filter_map(|(name, m)| Some((name, m.as_ref()?.dll.as_str())))
+        .collect();
+        proxy::taken(target, names, &mods)
+    }
+}
+
+impl Library {
+    /// Looks at the program in the chosen game folder, once per folder.
+    fn look_at_game(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.tools.target.clone() else {
+            return;
+        };
+        if self.tools.looking.as_ref() == Some(&target)
+            || self.tools.look.as_ref().is_some_and(|(of, _)| *of == target)
+        {
+            return;
+        }
+        self.tools.looking = Some(target.clone());
+        let bg = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let dir = target.clone();
+            let look = bg.spawn(async move { proxy::look(&dir) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.tools.looking.as_ref() == Some(&target) {
+                    this.tools.looking = None;
+                    this.tools.look = Some((target, look));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The names a mod can load as, with the one that suits the game marked, and why.
+    fn render_proxies(
+        &self,
+        id: &'static str,
+        names: &[&'static str],
+        picked: Option<&'static str>,
+        set: fn(&mut GameTools, &'static str),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let look = self
+            .tools
+            .look
+            .as_ref()
+            .filter(|(of, _)| self.tools.target.as_ref() == Some(of))
+            .map(|(of, look)| {
+                let used = self.tools.names_in_use(of, names);
+                (look, proxy::advise(look, names, used))
+            });
+        let Some((look, advice)) = look else {
+            return div().child(self.loading_inline(self.tr(
+                "Looking at the game to suggest a name…",
+                "Uygun adı önermek için oyuna bakılıyor…",
+            )));
+        };
+        let chosen = picked.or(advice.name);
+        let mut chips = div().flex().flex_wrap().gap_2();
+        for (ix, name) in names.iter().copied().enumerate() {
+            let label = if advice.name == Some(name) {
+                format!("{name}.dll · {}", self.tr("suggested", "önerilen"))
+            } else if advice.taken.iter().any(|(t, _)| *t == name) {
+                format!("{name}.dll · {}", self.tr("in use", "kullanımda"))
+            } else {
+                format!("{name}.dll")
+            };
+            chips = chips.child(widgets::chip((id, ix), label, chosen == Some(name)).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    set(&mut this.tools, name);
+                    cx.notify();
+                }),
+            ));
+        }
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(chips)
+            .child(widgets::label(self.proxy_reason(look, &advice)));
+        if look.too_old() || look.bits32 {
+            out = out.child(warning(if look.bits32 {
+                self.tr(
+                    "This is a 32-bit game; this mod is 64-bit and will not load in it.",
+                    "Bu 32-bit bir oyun; bu mod 64-bit olduğu için yüklenmez.",
+                )
+            } else {
+                self.tr(
+                    "This game uses DirectX 9 or OpenGL; this mod needs DirectX 11, DirectX 12 or Vulkan.",
+                    "Bu oyun DirectX 9 ya da OpenGL kullanıyor; bu mod DirectX 11, DirectX 12 ya da Vulkan ister.",
+                )
+            }));
+        }
+        out
+    }
+
+    /// Why a name is suggested, in a sentence or two.
+    fn proxy_reason(&self, look: &proxy::Look, advice: &proxy::Advice) -> String {
+        use proxy::{By, Why};
+        let Some(name) = advice.name else {
+            return self
+                .tr(
+                    "Every name is in use in the game folder. Remove one of the other mods first.",
+                    "Oyun klasöründe bütün adlar kullanımda. Önce diğer modlardan birini kaldır.",
+                )
+                .into();
+        };
+        // Games often name several versions of DirectX; which one runs is their setting.
+        let api = match look.api() {
+            Some(old) if look.too_old() => old.name(),
+            _ => "DirectX",
+        };
+        let mut text = match &advice.why {
+            Why::Usual => self
+                .tr(
+                    "This is a {api} game; {name}.dll is this mod's usual name and it is free.",
+                    "Bu bir {api} oyunu; {name}.dll bu modun olağan adı ve boşta.",
+                )
+                .to_string(),
+            Why::Vulkan => self
+                .tr(
+                    "The game uses Vulkan and does not load dxgi.dll, so {name}.dll suits it.",
+                    "Oyun Vulkan kullanıyor ve dxgi.dll'i yüklemiyor; bu yüzden {name}.dll uygun.",
+                )
+                .to_string(),
+            Why::InUse(first, By::Mod(who)) => self
+                .tr(
+                    "{who} already uses {first}.dll here, so {name}.dll is suggested.",
+                    "{first}.dll adını burada {who} kullanıyor; bu yüzden {name}.dll öneriliyor.",
+                )
+                .replace("{who}", who)
+                .replace("{first}", first),
+            Why::InUse(first, By::File) => self
+                .tr(
+                    "The game folder already has a {first}.dll (the game's own or another mod's), so {name}.dll is suggested.",
+                    "Oyun klasöründe zaten bir {first}.dll var (oyunun kendisinin ya da başka bir modun); bu yüzden {name}.dll öneriliyor.",
+                )
+                .replace("{first}", first),
+            Why::Unknown => self
+                .tr(
+                    "The game's program does not say what it uses; {name}.dll is this mod's usual name.",
+                    "Oyunun programından ne kullandığı anlaşılmadı; {name}.dll bu modun olağan adı.",
+                )
+                .to_string(),
+        }
+        .replace("{api}", api)
+        .replace("{name}", name);
+        if advice.sure {
+            text.push(' ');
+            text.push_str(self.tr(
+                "The game loads it at every start.",
+                "Oyun onu her açılışta yüklüyor.",
+            ));
+        }
+        text.push(' ');
+        text.push_str(self.tr(
+            "If the mod does not show up in the game, try another name.",
+            "Mod oyunda görünmezse başka bir ad dene.",
+        ));
+        text
     }
 }
 
@@ -2261,6 +2502,7 @@ impl Library {
     }
 
     pub(super) fn render_reshade(&mut self, cx: &mut Context<Self>) -> Div {
+        self.look_at_game(cx);
         let t = self.t();
         let mut card = widgets::section("ReShade");
         if let Some(m) = self.tools.rs_manifest.clone() {
@@ -2303,16 +2545,37 @@ impl Library {
                 ),
             );
         };
+        // ReShade poses as the graphics API the game uses.
+        let advice = self.tools.look.as_ref().zip(self.tools.target.as_ref()).and_then(
+            |((of, look), target)| {
+                (of == target).then(|| {
+                    let names = proxy::reshade_names(look);
+                    let used = self.tools.names_in_use(target, &names);
+                    (proxy::advise(look, &names, used), look.bits32, look.vulkan_only())
+                })
+            },
+        );
+        let suggested = advice.as_ref().and_then(|(a, ..)| a.name);
+        let chosen = self.tools.rs_proxy.or(suggested).unwrap_or("dxgi");
+        let bits32 = self
+            .tools
+            .rs_32bit
+            .unwrap_or(advice.as_ref().is_some_and(|(_, b, _)| *b));
+        let vulkan = advice.as_ref().is_some_and(|(.., v)| *v);
         let mut proxies = div().flex().flex_wrap().gap_2();
         for (ix, (proxy, api)) in arkor_launch::reshade::PROXIES.into_iter().enumerate() {
             proxies = proxies.child(
                 widgets::chip(
                     ("rs-proxy", ix),
-                    format!("{proxy}.dll · {api}"),
-                    self.tools.rs_proxy == proxy,
+                    if suggested == Some(proxy) && !vulkan {
+                        format!("{proxy}.dll · {api} · {}", self.tr("suggested", "önerilen"))
+                    } else {
+                        format!("{proxy}.dll · {api}")
+                    },
+                    chosen == proxy,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.tools.rs_proxy = proxy;
+                    this.tools.rs_proxy = Some(proxy);
                     cx.notify();
                 })),
             );
@@ -2320,15 +2583,21 @@ impl Library {
         card = card
             .child(widgets::label(t.opti_proxy))
             .child(proxies)
+            .children(vulkan.then(|| {
+                warning(self.tr(
+                    "This is a Vulkan game: ReShade cannot load in it this way. vkBasalt gives similar effects there.",
+                    "Bu bir Vulkan oyunu: ReShade bu yolla yüklenemez. Benzer efektleri orada vkBasalt verir.",
+                ))
+            }))
             .child(
                 div().flex().child(
                     widgets::chip(
                         "rs-32",
                         self.tr("32-bit game", "32-bit oyun"),
-                        self.tools.rs_32bit,
+                        bits32,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.tools.rs_32bit = !this.tools.rs_32bit;
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tools.rs_32bit = Some(!bits32);
                         cx.notify();
                     })),
                 ),
@@ -2351,8 +2620,8 @@ impl Library {
                             &v,
                             &src,
                             &target,
-                            this.tools.rs_proxy,
-                            this.tools.rs_32bit,
+                            chosen,
+                            bits32,
                         ) {
                             Ok(m) => this.tools.rs_manifest = Some(m),
                             Err(e) => this.tools.error = Some(format!("{e:#}")),

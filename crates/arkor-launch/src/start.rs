@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use arkor_core::library::{GameKind, Library, LibraryGame};
+use arkor_core::profile::Sandbox;
 use arkor_core::{GameId, Global, Profile, Store};
 use arkor_stores::epic;
 use arkor_stores::target::ExeTarget;
@@ -379,25 +380,29 @@ pub fn game_wine_env(id: &GameId) -> anyhow::Result<(PathBuf, BTreeMap<String, S
 /// Runs a prefix tool for a library game and waits for it. Blocking.
 pub fn run_prefix_tool(id: &GameId, tool: &PrefixTool) -> anyhow::Result<std::process::ExitStatus> {
     let (prefix, env) = game_wine_env(id)?;
-    run_tool(&prefix, env, tool)
+    run_tool(&prefix, env, tool, None)
 }
 
 fn run_tool(
     prefix: &Path,
     mut env: BTreeMap<String, String>,
     tool: &PrefixTool,
+    sandbox: Option<&Sandbox>,
 ) -> anyhow::Result<std::process::ExitStatus> {
     std::fs::create_dir_all(prefix)
         .with_context(|| format!("creating prefix {}", prefix.display()))?;
-    let mut cmd = std::process::Command::new(umu_run()?);
+    let mut argv = vec![umu_run()?];
+    let mut add = |args: &[&str]| argv.extend(args.iter().map(|a| a.to_string()));
+    let mut folder = None;
     match tool {
         PrefixTool::Winecfg => {
-            cmd.arg("winecfg");
+            add(&["winecfg"]);
         }
         PrefixTool::Winetricks(verbs) => {
             // umu special-cases GAMEID=winetricks: it fetches and runs winetricks itself.
             env.insert("GAMEID".into(), "winetricks".into());
-            cmd.arg("winetricks").args(verbs);
+            add(&["winetricks"]);
+            argv.extend(verbs.iter().cloned());
         }
         PrefixTool::Run(file) => {
             let ext = file
@@ -406,17 +411,25 @@ fn run_tool(
                 .unwrap_or("")
                 .to_ascii_lowercase();
             match ext.as_str() {
-                "msi" => cmd.args(["msiexec", "/i"]).arg(file),
-                "reg" => cmd.args(["regedit", "/S"]).arg(file),
-                "bat" | "cmd" | "lnk" | "url" => {
-                    cmd.args(["start.exe", "/wait", "/unix"]).arg(file)
-                }
-                _ => cmd.arg(file),
-            };
-            if let Some(dir) = file.parent() {
-                cmd.current_dir(dir);
+                "msi" => add(&["msiexec", "/i"]),
+                "reg" => add(&["regedit", "/S"]),
+                "bat" | "cmd" | "lnk" | "url" => add(&["start.exe", "/wait", "/unix"]),
+                _ => {}
             }
+            argv.push(file.display().to_string());
+            folder = file.parent();
         }
+    }
+    if let Some(sandbox) = sandbox {
+        // The sandbox's own folder is the one the game gets when it is added by this name.
+        let name = prefix.file_name().unwrap_or_default().to_string_lossy();
+        let id = GameId::new(Store::Local, name.into_owned());
+        argv = crate::sandbox::wrap(&id, argv, &env, sandbox.network, folder)?;
+    }
+    let mut cmd = std::process::Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    if let Some(dir) = folder {
+        cmd.current_dir(dir);
     }
     cmd.envs(&env)
         .env_remove("DISABLE_MANGOHUD")
@@ -482,13 +495,30 @@ pub fn create_prefix(prefix: &Path) -> anyhow::Result<()> {
 }
 
 /// Runs a file (a game's installer) in a prefix that belongs to no library game yet; the
-/// prefix is made first when it is not there. Blocking, until the program ends.
-pub fn run_in_prefix(prefix: &Path, file: &Path) -> anyhow::Result<std::process::ExitStatus> {
+/// prefix is made first when it is not there. With `sandbox` the file runs in the sandbox its
+/// game will (see `crate::sandbox`). Blocking, until the program ends.
+pub fn run_in_prefix(
+    prefix: &Path,
+    file: &Path,
+    sandbox: Option<&Sandbox>,
+) -> anyhow::Result<std::process::ExitStatus> {
     anyhow::ensure!(file.is_file(), "{} is not there", file.display());
+    if sandbox.is_some() {
+        anyhow::ensure!(
+            find_in_path("bwrap").is_some(),
+            "the sandbox needs bubblewrap (the bwrap program); install it"
+        );
+        // Outside: making the prefix may have to fetch Proton and its runtime first, and
+        // nothing of the installer runs yet.
+        if !prefix.join("drive_c/windows").is_dir() {
+            create_prefix(prefix)?;
+        }
+    }
     run_tool(
         prefix,
         free_prefix_env(prefix),
         &PrefixTool::Run(file.to_path_buf()),
+        sandbox,
     )
 }
 

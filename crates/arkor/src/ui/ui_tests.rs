@@ -2027,6 +2027,7 @@ fn the_library_is_arranged_from_the_console() {
             .collect();
         assert!(acts.contains(&Act::Folder(super::console::FolderFor::GameFile)));
         assert!(acts.iter().any(|a| matches!(a, Act::AddLauncher(_))));
+        l.console_do(Act::AddSandbox, w, cx);
         l.console_do(Act::AddFile(exe.clone()), w, cx);
         assert_eq!(l.library.games.len(), 2);
         let entry = l
@@ -2037,6 +2038,8 @@ fn the_library_is_arranged_from_the_console() {
             .unwrap()
             .id
             .clone();
+        let id = arkor_core::GameId::new(arkor_core::Store::Local, entry.clone());
+        assert!(arkor_core::Profile::load(&id).unwrap().sandbox.enabled);
 
         // Its menu: a favourite, renamed, a new category.
         l.console_open(Screen::Game(entry.clone()), cx);
@@ -2560,6 +2563,15 @@ fn a_game_is_chosen_from_its_new_prefix() {
         cx.run_until_parked();
     }
     assert_eq!(view.read_with(cx, |l, _| l.add_program_count()), 2);
+    // Added in the sandbox: its profile says so.
+    view.update(cx, |l, cx| {
+        let exe = prefix.join("drive_c/Program Files/Owl/Owl.exe");
+        l.add_sandboxed(exe, cx);
+        let id = l.selected_id().unwrap();
+        let sandbox = arkor_core::Profile::load(&id).unwrap().sandbox;
+        assert!(sandbox.enabled && !sandbox.network);
+        assert!(!l.add.sandbox.enabled, "the next game starts without it");
+    });
     // The saves of a game, with the way to name their folder.
     view.update(cx, |l, cx| {
         l.open(Some("local:test-game"));

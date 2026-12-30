@@ -28,7 +28,8 @@ usage:
   arkor add-detected <store:id>           add a game listed by `detect`
   arkor import <prefix> [exe]             list games in a Wine prefix, or add one
   arkor prefix create <name|folder>       make an empty Wine prefix to put a game into
-  arkor prefix run <name|folder> <file>   run an installer (.exe, .msi) in a prefix
+  arkor prefix run <name|folder> <file> [--sandbox]
+                                       run an installer (.exe, .msi) in a prefix
   arkor rename <id> <name>                rename a library game
   arkor remove <id>                       remove a game from the library (files stay)
   arkor launch <id>                       start a game with its profile
@@ -48,7 +49,7 @@ usage:
                                           launch presets (a game's settings, for others)
   arkor anr download | install <id> <dir> [dxgi|winmm|version] | update <id> | remove <id>
                                           ANR FG frame generation (with Apex's OptiScaler)
-  arkor dlss-enabler download | install <id> <dir> | remove <id>
+  arkor dlss-enabler download | install <id> <dir> [version|winmm|dbghelp] | remove <id>
                                           DLSS Enabler
   arkor reshade download | install <id> <dir> [proxy] [--32] | remove <id>
                                           ReShade
@@ -384,7 +385,12 @@ fn main() -> anyhow::Result<()> {
                 Some("create") => start::create_prefix(&prefix)?,
                 Some("run") => {
                     let file = std::path::absolute(arg(&args, 3)?)?;
-                    start::run_in_prefix(&prefix, &file)?;
+                    let sandbox = arkor_core::profile::Sandbox {
+                        enabled: true,
+                        network: false,
+                    };
+                    let on = args.get(4).is_some_and(|a| a == "--sandbox");
+                    start::run_in_prefix(&prefix, &file, on.then_some(&sandbox))?;
                 }
                 _ => anyhow::bail!(USAGE),
             }
@@ -732,7 +738,10 @@ fn optiscaler(args: &[String]) -> anyhow::Result<()> {
         Some("install") => {
             let id: GameId = arg(args, 1)?.parse()?;
             let dir = PathBuf::from(arg(args, 2)?);
-            let proxy = args.get(3).map_or("dxgi", String::as_str);
+            let proxy = match args.get(3) {
+                Some(p) => p.as_str(),
+                None => arkor_launch::proxy::suggest(&id, &dir, &optiscaler::PROXY_DLLS)?,
+            };
             let (tag, source) = optiscaler::downloaded().into_iter().next().ok_or_else(|| {
                 anyhow!("no OptiScaler downloaded yet: run `arkor optiscaler download`")
             })?;
@@ -767,7 +776,12 @@ fn dlss_enabler(args: &[String]) -> anyhow::Result<()> {
                 .into_iter()
                 .next()
                 .context("run `arkor dlss-enabler download` first")?;
-            let m = de::install(&id, &version, &source, &PathBuf::from(arg(args, 2)?))?;
+            let dir = PathBuf::from(arg(args, 2)?);
+            let proxy = match args.get(3) {
+                Some(p) => p.as_str(),
+                None => arkor_launch::proxy::suggest(&id, &dir, &de::PROXIES)?,
+            };
+            let m = de::install(&id, &version, &source, &dir, proxy)?;
             println!(
                 "installed DLSS Enabler {version} as {} ({} game files backed up)",
                 m.dll,
@@ -839,9 +853,10 @@ fn anr(args: &[String]) -> anyhow::Result<()> {
                 .into_iter()
                 .next()
                 .context("run `arkor anr download` first")?;
-            let proxy = args
-                .get(3)
-                .map_or_else(|| anr::default_proxy(&dir), String::as_str);
+            let proxy = match args.get(3) {
+                Some(p) => p.as_str(),
+                None => arkor_launch::proxy::suggest(&id, &dir, &anr::PROXIES)?,
+            };
             let m = anr::install(&id, &version, &source, &dir, proxy)?;
             println!(
                 "installed ANR FG {version} with Apex's OptiScaler as {} ({} game files backed up); \

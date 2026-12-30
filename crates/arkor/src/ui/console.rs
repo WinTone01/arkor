@@ -296,6 +296,8 @@ pub(super) enum Act {
     EmuOpen(String),
     AddCandidate(usize),
     AddFile(PathBuf),
+    /// Whether games added from a file run in the sandbox.
+    AddSandbox,
     AddLauncher(&'static str),
     EditGame(String),
     /// A game's other things (its "…" button): arranging it, Proton, Steam's pages, removing.

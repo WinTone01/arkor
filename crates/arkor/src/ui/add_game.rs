@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use arkor_core::library::{GameKind, NewGame};
+use arkor_core::profile::Sandbox;
 use arkor_core::{GameId, Store};
 use arkor_launch::launchers::{self, LAUNCHERS};
 use arkor_launch::start::{self, PrefixTool};
@@ -42,6 +43,8 @@ pub(super) struct AddState {
     kind_linux: bool,
     exe: Option<PathBuf>,
     prefix: Option<PathBuf>,
+    /// Run the installer and the game in the sandbox.
+    pub(super) sandbox: Sandbox,
     detected: Option<Vec<Detected>>,
     detect_errors: Vec<String>,
     detecting: bool,
@@ -140,7 +143,8 @@ impl Library {
         } else {
             name
         };
-        // A game an emulator plays: through its emulator.
+        // A game an emulator plays: through its emulator (the sandbox would hide the
+        // emulator's own settings; its row says so).
         if let Some(mut new) = arkor_launch::emu::games::new_game_for(&exe) {
             if !self
                 .field_text("add-name", cx)
@@ -160,7 +164,11 @@ impl Library {
             new.prefix = self.add.prefix.clone();
         }
         new.args = arkor_core::profile::shell_words(&args);
-        self.add_to_library(new, cx);
+        let sandbox = self.add.sandbox.clone();
+        if self.add_to_library(new, cx).is_some() && sandbox.enabled {
+            self.profile.sandbox = sandbox;
+            self.save();
+        }
     }
 
     /// The prefix of the game being added: the chosen one, or a new folder called after it.
@@ -197,6 +205,7 @@ impl Library {
         });
         self.add.error = None;
         self.add.prefix = Some(dir.clone());
+        let sandbox = self.add.sandbox.clone();
         cx.notify();
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -205,7 +214,10 @@ impl Library {
                 .spawn(async move {
                     match &installer {
                         // How it ended says little (many installers end with an odd code).
-                        Some(file) => start::run_in_prefix(&at, file).map(|_| ())?,
+                        Some(file) => {
+                            let sandbox = sandbox.enabled.then_some(&sandbox);
+                            start::run_in_prefix(&at, file, sandbox).map(|_| ())?
+                        }
                         None => start::create_prefix(&at)?,
                     }
                     anyhow::Ok(prefix::find_executables(&at))
@@ -272,6 +284,13 @@ impl Library {
         self.add.programs = Some(prefix::find_executables(&prefix));
         self.add.prefix = Some(prefix);
         self.add.working = running.then_some(Working::Installing);
+    }
+
+    #[cfg(test)]
+    pub(super) fn add_sandboxed(&mut self, exe: PathBuf, cx: &mut Context<Self>) {
+        self.add.exe = Some(exe);
+        self.add.sandbox.enabled = true;
+        self.add_manual(cx);
     }
 
     #[cfg(test)]
@@ -505,6 +524,55 @@ impl Library {
             )
             .into_any_element(),
         ];
+        rows.push(
+            style::row(
+                self.tr("Run it in a sandbox", "Yalıtılmış modda çalıştır"),
+                self.tr(
+                    "For a game you do not trust. The game and its installer cannot see your files or other disks and cannot go online; they only see their own folders. Games played through an emulator are not covered. You can change it later in the game's settings.",
+                    "Güvenmediğin oyunlar için. Oyun ve yükleyicisi senin dosyalarını ve diğer diskleri göremez, internete çıkamaz; yalnızca kendi klasörlerini görür. Emülatörle oynanan oyunları kapsamaz. Sonradan oyunun ayarlarından değiştirebilirsin.",
+                ),
+                Some(
+                    widgets::switch(state.sandbox.enabled)
+                        .id("add-sandbox")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.add.sandbox.enabled = !this.add.sandbox.enabled;
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                ),
+            )
+            .into_any_element(),
+        );
+        if state.sandbox.enabled {
+            rows.push(
+                style::row(
+                    self.tr("Allow the internet", "İnternete izin ver"),
+                    if start::find_in_path("bwrap").is_none() {
+                        self.tr(
+                            "Bubblewrap (bwrap) is not installed; nothing starts in the sandbox until it is.",
+                            "Bubblewrap (bwrap) kurulu değil; kurulana kadar yalıtılmış modda hiçbir şey başlamaz.",
+                        )
+                    } else {
+                        self.tr(
+                            "For online games and installers that download the game. Your files stay hidden either way.",
+                            "Çevrim içi oyunlar ve oyunu internetten indiren yükleyiciler için. Dosyaların her durumda gizli kalır.",
+                        )
+                    },
+                    Some(
+                        widgets::switch(state.sandbox.network)
+                            .id("add-sandbox-net")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add.sandbox.network = !this.add.sandbox.network;
+                                cx.notify();
+                            }))
+                            .into_any_element(),
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
         if !state.kind_linux {
             let there = state
                 .prefix

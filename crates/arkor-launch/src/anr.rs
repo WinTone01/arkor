@@ -6,8 +6,8 @@
 //!
 //! The files go in like Arkor's other game-folder mods (`optiscaler::install_files`): each
 //! one recorded, a game file it replaces kept as a backup, everything undone on removal. The
-//! proxy DLL is `dxgi.dll`, or `winmm.dll` in a Vulkan game that never loads DXGI (as the
-//! package's own installer decides); launches get `WINEDLLOVERRIDES=<proxy>=n,b` like every
+//! proxy DLL is the one `proxy::suggest` finds (`dxgi.dll`, or `winmm.dll` in a Vulkan game
+//! that never loads DXGI, as the package's own installer decides); launches get `WINEDLLOVERRIDES=<proxy>=n,b` like every
 //! other proxy mod.
 
 use std::path::{Path, PathBuf};
@@ -133,41 +133,6 @@ pub fn download(release: &Release) -> anyhow::Result<PathBuf> {
     Ok(dest)
 }
 
-/// Whether the game in `dir` is a Vulkan game that never loads DXGI: its largest `.exe`
-/// names `vulkan-1.dll` and none of `dxgi.dll`, `d3d11.dll`, `d3d12.dll` (in ASCII or
-/// UTF-16), the same test as ANR's installer.
-pub fn vulkan_only(dir: &Path) -> bool {
-    let Some(exe) = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
-        .max_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
-    else {
-        return false;
-    };
-    let Ok(bytes) = std::fs::read(exe) else {
-        return false;
-    };
-    names_only_vulkan(&bytes)
-}
-
-fn names_only_vulkan(bytes: &[u8]) -> bool {
-    let text: Vec<u8> = bytes
-        .iter()
-        .filter(|b| **b != 0)
-        .map(u8::to_ascii_lowercase)
-        .collect();
-    let has = |n: &[u8]| text.windows(n.len()).any(|w| w == n);
-    has(b"vulkan-1.dll") && !has(b"dxgi.dll") && !has(b"d3d11.dll") && !has(b"d3d12.dll")
-}
-
-/// The proxy name for a game folder when the player did not choose one.
-pub fn default_proxy(dir: &Path) -> &'static str {
-    if vulkan_only(dir) { "winmm" } else { "dxgi" }
-}
-
 pub fn manifest(id: &GameId) -> Option<Manifest> {
     Manifest::load_mod(Mod::Anr, id).ok().flatten()
 }
@@ -270,14 +235,5 @@ mod tests {
             Some("999e8b08ac177749880d75018bbe02f6d184730bbd3bb13b68633860bf491598")
         );
         assert!(sum_of(text, "other.zip").is_none());
-    }
-
-    #[test]
-    fn tells_vulkan_only_games() {
-        let utf16 = |s: &str| s.bytes().flat_map(|b| [b, 0]).collect::<Vec<u8>>();
-        assert!(names_only_vulkan(b"MZ..VULKAN-1.dll..kernel32.dll"));
-        assert!(names_only_vulkan(&utf16("vulkan-1.dll")));
-        assert!(!names_only_vulkan(b"vulkan-1.dll dxgi.dll"));
-        assert!(!names_only_vulkan(b"d3d12.dll"));
     }
 }

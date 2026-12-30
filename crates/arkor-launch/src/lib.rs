@@ -32,6 +32,7 @@ pub mod progress;
 pub mod proton_dl;
 pub mod quick;
 pub mod reshade;
+pub mod proxy;
 pub mod sandbox;
 pub mod saves;
 pub mod self_update;
@@ -158,32 +159,21 @@ pub fn plan(
         LsfgMode::On => {
             let lsfg = &profile.lsfg;
             env.insert("ENABLE_LSFGVK".into(), "1".into());
-            match lsfg.render_config(host.lsfg_dll.as_deref()) {
-                // A per-game config whose profile only matches the game's own process, so a
-                // launcher started first (e.g. Ubisoft Connect) does not get frame generation
-                // and the game itself does.
-                Some(config) => {
-                    let path = game_dir.join("lsfg-vk.toml");
-                    env.insert("LSFGVK_CONFIG".into(), path.display().to_string());
-                    files.push((path, config));
-                }
-                // Process unknown: lsfg-vk's environment profile, applied to every process.
-                None => {
-                    env.insert("LSFGVK_ENV".into(), "1".into());
-                    env.insert("LSFGVK_MULTIPLIER".into(), lsfg.multiplier.to_string());
-                    env.insert(
-                        "LSFGVK_FLOW_SCALE".into(),
-                        format!("{:.2}", lsfg.flow_scale as f32 / 100.0),
-                    );
-                    env.insert(
-                        "LSFGVK_PERFORMANCE_MODE".into(),
-                        if lsfg.performance_mode { "1" } else { "0" }.into(),
-                    );
-                    if let Some(dll) = &host.lsfg_dll {
-                        env.insert("LSFGVK_DLL_PATH".into(), dll.display().to_string());
-                    }
-                }
+            // A config file and not lsfg-vk's variables: it watches the file, so settings
+            // changed in Arkor reach the running game (see `Profile::save`).
+            let path = arkor_core::Lsfg::config_path(game_dir);
+            env.insert("LSFGVK_CONFIG".into(), path.display().to_string());
+            // With the game's processes named, the config's profile matches only those, so a
+            // launcher started first (e.g. Ubisoft Connect) does not get frame generation and
+            // the game itself does. Else every process of the launch gets it.
+            if !lsfg.names_processes() {
+                env.insert("LSFGVK_PROFILE".into(), arkor_core::Lsfg::PROFILE.into());
             }
+            // The config names it too; from here the sandbox knows to show it.
+            if let Some(dll) = &host.lsfg_dll {
+                env.insert("LSFGVK_DLL_PATH".into(), dll.display().to_string());
+            }
+            files.push((path, lsfg.render_config(host.lsfg_dll.as_deref())));
         }
         LsfgMode::Off => {
             env.insert("DISABLE_LSFGVK".into(), "1".into());
@@ -400,17 +390,17 @@ pub fn run(
         );
     }
     let mut plan = plan(&profile, &global, &host, &game_dir, command)?;
-    if profile.sandbox.enabled && !trial.plain {
-        let mut all_env = base_env.clone();
-        all_env.extend(plan.env.clone());
-        plan.argv = sandbox::wrap(id, plan.argv, &all_env, profile.sandbox.network)?;
-    }
-
     for (path, contents) in &plan.files {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(path, contents).with_context(|| format!("writing {}", path.display()))?;
+    }
+    // After the files are written: the sandbox shows the folders that are there.
+    if profile.sandbox.enabled && !trial.plain {
+        let mut all_env = base_env.clone();
+        all_env.extend(plan.env.clone());
+        plan.argv = sandbox::wrap(id, plan.argv, &all_env, profile.sandbox.network, None)?;
     }
 
     let mut cmd = std::process::Command::new(&plan.argv[0]);
@@ -734,12 +724,17 @@ mod tests {
         prof.lsfg.flow_scale = 75;
         let p = plan(&prof, &global(false), &host, Path::new("/g"), &cmd()).unwrap();
         assert_eq!(p.env["ENABLE_LSFGVK"], "1");
-        assert_eq!(p.env["LSFGVK_ENV"], "1");
-        assert_eq!(p.env["LSFGVK_MULTIPLIER"], "3");
-        assert_eq!(p.env["LSFGVK_FLOW_SCALE"], "0.75");
-        assert_eq!(p.env["LSFGVK_PERFORMANCE_MODE"], "0");
+        assert_eq!(p.env["LSFGVK_CONFIG"], "/g/lsfg-vk.toml");
+        assert_eq!(p.env["LSFGVK_PROFILE"], "arkor");
+        assert!(
+            !p.env.contains_key("LSFGVK_ENV"),
+            "variables could not change while the game runs"
+        );
+        let text = &p.files.iter().find(|(f, _)| f.ends_with("lsfg-vk.toml")).unwrap().1;
+        assert!(text.contains("multiplier = 3") && text.contains("flow_scale = 0.75"), "{text}");
         // lsfg-vk 2.x gets the beta branch's shader DLL, not Lossless.dll.
-        assert_eq!(p.env["LSFGVK_DLL_PATH"], "/ls/lsfg-vk.dll");
+        assert_eq!(p.env["LSFGVK_DLL_PATH"], "/ls/lsfg-vk.dll", "the sandbox shows it");
+        assert!(text.contains(r#"dll = "/ls/lsfg-vk.dll""#), "{text}");
 
         prof.lsfg.mode = LsfgMode::Off;
         let p = plan(&prof, &global(false), &host, Path::new("/g"), &cmd()).unwrap();
@@ -815,8 +810,8 @@ mod tests {
         assert_eq!(p.env["ENABLE_LSFGVK"], "1");
         assert_eq!(p.env["LSFGVK_CONFIG"], "/g/lsfg-vk.toml");
         assert!(
-            !p.env.contains_key("LSFGVK_ENV"),
-            "env profile would hit the launcher too"
+            !p.env.contains_key("LSFGVK_PROFILE"),
+            "a profile picked by name would hit the launcher too"
         );
         let (path, text) = p
             .files
