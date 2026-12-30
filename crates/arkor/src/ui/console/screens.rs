@@ -167,6 +167,9 @@ impl Library {
                 if let Some(ix) = self.games.iter().position(|g| g.id.id == id) {
                     self.select(Selection::Game(ix), cx);
                 }
+                if matches!(self.console.screen(), Screen::GameSettings(_) | Screen::GameCat(..)) {
+                    self.runtime_look(cx);
+                }
                 if matches!(self.console.screen(), Screen::Mods(_)) {
                     self.mods_opened(cx);
                 }
@@ -494,6 +497,9 @@ impl Library {
                     self.select(Selection::Game(ix), cx);
                 }
                 self.emu_game_opened(id, cx);
+                if !matches!(screen, Screen::Game(_)) {
+                    self.runtime_look(cx);
+                }
                 self.console.focus.remove(&screen);
             }
             Screen::ShopGame(shop, id) => {

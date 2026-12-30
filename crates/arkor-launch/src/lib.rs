@@ -18,6 +18,7 @@ pub mod dlss_enabler;
 pub mod downloads;
 pub mod dxvk;
 pub mod ea_fix;
+pub mod elf;
 pub mod emu;
 pub mod gpu;
 pub mod info;
@@ -25,6 +26,7 @@ pub mod instance;
 pub mod launchers;
 pub mod layers;
 pub mod links;
+pub mod linux_env;
 pub mod local_achievements;
 pub mod mods;
 pub mod optiscaler;
@@ -400,10 +402,12 @@ pub fn run(
     // After the files are written: the sandbox shows the folders that are there.
     // It stays on even for a plain start (see `Trial::apply`): the isolation is a
     // safety boundary, not one of Arkor's extras to strip while finding a problem.
+    let mut layer = None;
     if profile.sandbox.enabled {
+        layer = Some(sandbox::hold_layer(id)?);
         let mut all_env = base_env.clone();
         all_env.extend(plan.env.clone());
-        plan.argv = sandbox::wrap(id, plan.argv, &all_env, profile.sandbox.network, None)?;
+        plan.argv = sandbox::wrap(id, plan.argv, &all_env, &profile.sandbox, None)?;
     }
 
     let mut cmd = std::process::Command::new(&plan.argv[0]);
@@ -488,6 +492,7 @@ pub fn run(
         });
     }
     let status = child.wait()?;
+    drop(layer);
     playing.store(false, std::sync::atomic::Ordering::Relaxed);
     drop(recorder);
     drop(presence);

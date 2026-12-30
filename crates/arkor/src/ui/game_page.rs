@@ -37,14 +37,10 @@ pub(super) struct GameUi {
     pub(super) confirm_apply_all: bool,
     /// Feature panels opened or closed by hand (others follow whether they are on).
     pub(super) expanded: std::collections::HashMap<&'static str, bool>,
+    /// What "Automatic" comes to for a Linux game, and whether its libraries are listed.
+    pub(super) runtime: super::runtime_page::Look,
+    pub(super) runtime_open: bool,
 }
-
-/// Other runtimes a Linux game can use instead of the default Steam Runtime 4.
-const RUNTIMES: [(&str, &str); 3] = [
-    ("umu-sniper", "Sniper"),
-    ("umu-soldier", "Soldier"),
-    ("umu-scout", "Scout"),
-];
 
 impl Library {
     /// Starts the selected game in a separate `arkor launch` process (the same path as the
@@ -1212,55 +1208,6 @@ impl Library {
             self.tr(
                 "Laptops start games on the power-saving card unless told otherwise; pick the dedicated one for more frames.",
                 "Dizüstüler oyunları aksi söylenmedikçe tasarruflu kartta açar; daha çok kare için ayrı kartı seç.",
-            ),
-            row,
-        ))
-    }
-
-    pub(super) fn render_runtime(&mut self, cx: &mut Context<Self>) -> Div {
-        use arkor_core::profile::NO_RUNTIME;
-        let current = self.profile.linux_runtime.clone().filter(|r| !r.is_empty());
-        let chip = |id: (&'static str, usize),
-                    label: String,
-                    value: Option<&'static str>,
-                    current: &Option<String>,
-                    cx: &mut Context<Self>| {
-            widgets::chip(id, label, current.as_deref() == value).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.profile.linux_runtime = value.map(str::to_string);
-                    this.save();
-                    cx.notify();
-                },
-            ))
-        };
-        let mut row = div().flex().flex_wrap().gap_2().child(chip(
-            ("runtime", 0),
-            format!("Steam Runtime 4 ({})", self.tr("default", "varsayılan")),
-            None,
-            &current,
-            cx,
-        ));
-        for (ix, (id, label)) in RUNTIMES.into_iter().enumerate() {
-            row = row.child(chip(
-                ("runtime", ix + 1),
-                label.to_string(),
-                Some(id),
-                &current,
-                cx,
-            ));
-        }
-        row = row.child(chip(
-            ("runtime", 9),
-            self.tr("Run directly", "Doğrudan çalıştır").to_string(),
-            Some(NO_RUNTIME),
-            &current,
-            cx,
-        ));
-        widgets::section("Steam Linux Runtime").child(widgets::setting_row(
-            self.tr("Container", "Konteyner"),
-            self.tr(
-                "Like Faugus Launcher, Linux games run inside Steam Runtime 4 by default; older games may need Soldier or Scout.",
-                "Faugus Launcher gibi, Linux oyunları varsayılan olarak Steam Runtime 4 içinde çalışır; eski oyunlar Soldier ya da Scout isteyebilir.",
             ),
             row,
         ))

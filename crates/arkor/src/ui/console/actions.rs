@@ -225,6 +225,7 @@ impl Library {
             | Act::SortLibrary => self.library_act(act, cx),
             Act::TroubleLog => self.trouble_log(),
             Act::TroubleUndo => self.trouble_undo(cx),
+            Act::TroubleKeep => self.trouble_keep(cx),
             Act::SavesToggle
             | Act::SavesSync
             | Act::SavesAsk
@@ -354,7 +355,7 @@ impl Library {
                         .and_then(|g| g.prefix.clone())
                         .or_else(|| Some(self.global.prefixes_dir())),
                     FolderFor::Games => Some(self.global.games_dir()),
-                    FolderFor::GameFile => dirs::home_dir(),
+                    FolderFor::GameFile | FolderFor::Sandbox => dirs::home_dir(),
                     FolderFor::ImportPrefix => Some(self.global.prefixes_dir()),
                     FolderFor::Roms => self.emu_start_folder(),
                     FolderFor::Bios => Some(arkor_launch::emu::bios_dir(&self.global.emulators)),
@@ -410,6 +411,7 @@ impl Library {
                             self.report(r);
                         }
                         FolderFor::GameFile => {}
+                        FolderFor::Sandbox => self.sandbox_share(dir),
                         FolderFor::ImportPrefix => self.import_prefix(dir, cx),
                         FolderFor::Roms => self.emu_add_folder(dir, cx),
                         FolderFor::Bios => {

@@ -4,11 +4,12 @@
 //! only what the launch needs from the real home shows through: the folders named on the
 //! command line and in the launch's variables (the prefix, the game, Proton, Arkor's own
 //! files), umu's runtime, the user's Vulkan layers (frame generation and the like; read only),
-//! and the display and sound sockets. The session bus is cut off.
+//! and the display and sound sockets. The session bus is cut off. The user can show it more
+//! folders, but none that hold logins or decide what runs (see `shareable`).
 //!
-//! The isolation goes further than hiding files. The game runs in its own process, memory and
-//! host-name namespaces, so it cannot see, signal or talk to anything Arkor or the rest of the
-//! session is running. The root is built up read-only from the system folders a game needs
+//! The isolation goes further than hiding files. The game runs in its own process and
+//! host-name namespaces (and, without an X11 display, a shared memory one, see `own_memory`),
+//! so it cannot see or signal anything Arkor or the rest of the session is running. The root is built up read-only from the system folders a game needs
 //! rather than the whole `/`, and only the graphics, sound and controller devices are shared.
 //! The shared umu and Proton folders are shown so that a write cannot escape to other games:
 //! Proton read-only, umu through a throwaway overlay. Arkor's own folder (store logins, save
@@ -20,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use arkor_core::GameId;
+use arkor_core::profile::{Sandbox, SharedFolder};
 
 /// The private home folder of a game's sandbox.
 pub fn home_of(id: &GameId) -> anyhow::Result<PathBuf> {
@@ -114,6 +116,126 @@ fn place_of(path: &Path, hidden: &[PathBuf]) -> Option<PathBuf> {
     }
     let first = path.components().nth(1)?;
     Some(Path::new("/").join(first))
+}
+
+/// Why a folder cannot be shown to a sandboxed game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// It is not there, or no folder.
+    Gone,
+    /// The home folder, a whole root of disks or one of the system's.
+    TooMuch,
+    /// It holds (or is in) logins, keys, or files that decide what runs outside the sandbox.
+    Private,
+}
+
+/// Folders of the home folder that are never shown, nor what is around or in them.
+const PRIVATE: [&str; 38] = [
+    ".ssh",
+    ".gnupg",
+    ".pki",
+    ".aws",
+    ".azure",
+    ".kube",
+    ".docker",
+    ".password-store",
+    ".mozilla",
+    ".librewolf",
+    ".waterfox",
+    ".floorp",
+    ".zen",
+    ".thunderbird",
+    ".var/app",
+    ".claude",
+    ".cargo",
+    ".local/bin",
+    ".local/lib",
+    ".local/share/applications",
+    ".local/share/keyrings",
+    ".local/share/kwalletd",
+    ".local/share/vulkan",
+    ".local/share/umu",
+    ".local/share/Steam/compatibilitytools.d",
+    ".local/share/Steam/config",
+    ".config/autostart",
+    ".config/systemd",
+    ".config/environment.d",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/vivaldi",
+    ".config/microsoft-edge",
+    ".config/opera",
+    ".config/mozilla",
+    ".config/gh",
+    ".config/discord",
+];
+
+/// Whether `path` may be shown to a sandboxed game: the folder with its links followed, which
+/// is what is kept in the settings.
+pub fn shareable(path: &Path) -> Result<PathBuf, Refused> {
+    let real = std::fs::canonicalize(path).map_err(|_| Refused::Gone)?;
+    if !real.is_dir() {
+        return Err(Refused::Gone);
+    }
+    let home = dirs::home_dir().ok_or(Refused::TooMuch)?;
+    let home = std::fs::canonicalize(&home).unwrap_or(home);
+    let own = [
+        dirs::data_dir(),
+        dirs::config_dir(),
+        dirs::state_dir(),
+        dirs::cache_dir(),
+    ];
+    let own: Vec<PathBuf> = own
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("arkor"))
+        .collect();
+    judge(&real, &home, &own)?;
+    Ok(real)
+}
+
+/// The rules for a folder without links. `own`: Arkor's folders.
+fn judge(path: &Path, home: &Path, own: &[PathBuf]) -> Result<(), Refused> {
+    if home.starts_with(path) || DISKS.iter().any(|d| Path::new(d).starts_with(path)) {
+        return Err(Refused::TooMuch);
+    }
+    // Other disks are under `/run`, and some systems have the home folders under `/var`.
+    let on_disk = DISKS.iter().any(|d| path.starts_with(d)) || path.starts_with(home);
+    if !on_disk && (path.starts_with("/boot") || place_of(path, &[]).is_none()) {
+        return Err(Refused::TooMuch);
+    }
+    let private = PRIVATE.iter().map(|p| home.join(p)).chain(own.iter().cloned());
+    for p in private {
+        // A dotfiles manager may have put it somewhere else.
+        let real = std::fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+        if [p, real]
+            .iter()
+            .any(|p| path.starts_with(p) || p.starts_with(path))
+        {
+            return Err(Refused::Private);
+        }
+    }
+    Ok(())
+}
+
+/// The folders of the settings that are shown at this start. Judged again: the settings may
+/// come from elsewhere, and a game that may write to one folder could have put a link where
+/// another one was.
+fn shown(folders: &[SharedFolder]) -> Vec<&SharedFolder> {
+    folders
+        .iter()
+        .filter(|f| {
+            let ok = shareable(&f.path).is_ok_and(|real| real == f.path);
+            if !ok {
+                eprintln!(
+                    "arkor: the sandbox does not show {} (gone, or not allowed)",
+                    f.path.display()
+                );
+            }
+            ok
+        })
+        .collect()
 }
 
 /// Folders of the hidden places (`hidden`: the home folder and other disks) a launch needs:
@@ -296,63 +418,107 @@ fn ambient_allowed(name: &str) -> bool {
     NAMES.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
-/// Whether the kernel lets an unprivileged bubblewrap mount a throwaway overlay (checked
-/// once). Without it the shared umu folder is bound writable instead of overlaid.
-fn overlay_supported() -> bool {
-    use std::sync::OnceLock;
-    static OK: OnceLock<bool> = OnceLock::new();
-    *OK.get_or_init(|| {
-        let Some(bwrap) = crate::start::find_in_path("bwrap") else {
-            return false;
-        };
-        // The same root a real launch builds, so the test binary's loader is
-        // present, plus a throwaway overlay. A static `true` would not prove the
-        // overlay mounted; a dynamic one run to success does.
-        let mut args = Vec::new();
-        system_root(&mut args);
-        args.extend(
-            [
-                "--dir",
-                "/mnt",
-                "--overlay-src",
-                "/usr",
-                "--tmp-overlay",
-                "/mnt",
-                "--",
-                "/usr/bin/true",
-            ]
-            .map(String::from),
-        );
-        std::process::Command::new(bwrap)
-            .args(&args)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    })
+/// Whether bubblewrap can put this kind of overlay over a folder here (`--tmp-overlay`, or
+/// `--overlay` with its two folders on the disk): the kernel and the file system decide.
+fn overlay_works(kind: &[String]) -> bool {
+    let Some(bwrap) = crate::start::find_in_path("bwrap") else {
+        return false;
+    };
+    // The same root a real launch builds, so the test binary's loader is present, plus the
+    // overlay. A static `true` would not prove it mounted; a dynamic one run to success does.
+    let mut args = Vec::new();
+    system_root(&mut args);
+    args.extend(["--dir", "/mnt", "--overlay-src", "/usr"].map(String::from));
+    args.extend_from_slice(kind);
+    args.extend(["/mnt", "--", "/usr/bin/true"].map(String::from));
+    std::process::Command::new(bwrap)
+        .args(&args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
-/// Shows umu's folder, which all games share, so that nothing written there stays: umu writes
-/// a marker when it starts, which goes to a throwaway layer. Where the kernel has no such
-/// layers for users, the folder itself is shown.
+/// Where what a sandboxed game's start writes to umu's folder is kept, one folder for each
+/// start. Not in the sandbox's home: the game could put a link there that leads elsewhere.
+fn layers_of(id: &GameId) -> anyhow::Result<PathBuf> {
+    Ok(dirs::cache_dir()
+        .context("no cache folder")?
+        .join("arkor/umu-var")
+        .join(id.file_stem()))
+}
+
+/// The folder of this start.
+fn own_layer(id: &GameId) -> anyhow::Result<PathBuf> {
+    Ok(layers_of(id)?.join(std::process::id().to_string()))
+}
+
+/// Held while a sandboxed game runs; what its start wrote goes when it ends.
+pub struct Layer(PathBuf);
+
+/// Makes the folder of this start, and clears away those of starts that were cut short.
+pub fn hold_layer(id: &GameId) -> anyhow::Result<Layer> {
+    let own = own_layer(id)?;
+    clear_ended(&layers_of(id)?);
+    std::fs::create_dir_all(&own)?;
+    Ok(Layer(own))
+}
+
+fn clear_ended(all: &Path) {
+    let me = std::process::id();
+    for e in std::fs::read_dir(all).into_iter().flatten().flatten() {
+        let pid = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok());
+        let runs = pid.is_some_and(|p| p != me && Path::new("/proc").join(p.to_string()).exists());
+        if !runs {
+            clear(&e.path());
+        }
+    }
+}
+
+/// Removes a folder, also when there are some in it nobody may read (the overlay's own is so).
+fn clear(dir: &Path) {
+    if std::fs::remove_dir_all(dir).is_err() && dir.exists() {
+        let _ = std::process::Command::new("chmod")
+            .args(["-R", "u+rwX", "--"])
+            .arg(dir)
+            .stderr(std::process::Stdio::null())
+            .status();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+impl Drop for Layer {
+    fn drop(&mut self) {
+        clear(&self.0);
+    }
+}
+
+/// Shows umu's folder, which all games share, so that nothing written there stays: umu and
+/// the runtime put the container's files together in it, which goes to a layer above.
 ///
-/// The runtime's `var`, where the container's files are put together for each start, is a
-/// folder of the game's own on the disk. In the throwaway layer (memory) its entries are
-/// listed in another order, the Vulkan layers get loaded in that order, and with MangoHud
-/// above lsfg-vk frame generation fell to 30 fps.
+/// The layer is on the disk. In memory its entries are listed in another order, the Vulkan
+/// layers get loaded in that order, and with MangoHud above lsfg-vk frame generation fell to
+/// 30 fps. It also covers the whole folder: with only the runtime's `var` on the disk, the
+/// runtime (some 600 MB) was copied at every start instead of linked.
 fn show_umu(a: &mut Vec<String>, umu: &Path, id: &GameId) -> anyhow::Result<()> {
     let s = |p: &Path| p.display().to_string();
-    if !overlay_supported() {
+    let own = own_layer(id)?;
+    let (upper, work) = (own.join("upper"), own.join("work"));
+    std::fs::create_dir_all(&upper)?;
+    std::fs::create_dir_all(&work)?;
+    let on_disk = ["--overlay".to_string(), s(&upper), s(&work)];
+    if overlay_works(&on_disk) {
+        a.extend(["--overlay-src".into(), s(umu)]);
+        a.extend(on_disk);
+        a.push(s(umu));
+        return Ok(());
+    }
+    // Some file systems cannot hold the layer.
+    if !overlay_works(&["--tmp-overlay".into()]) {
         a.extend(["--bind".into(), s(umu), s(umu)]);
         return Ok(());
     }
     a.extend(["--overlay-src", &s(umu), "--tmp-overlay", &s(umu)].map(String::from));
-    // Not in the sandbox's home: the game could put a link there that leads elsewhere.
-    let own = dirs::cache_dir()
-        .context("no cache folder")?
-        .join("arkor/umu-var")
-        .join(id.file_stem());
     for entry in std::fs::read_dir(umu)?.flatten() {
         let runtime = entry.path();
         if runtime.join("_v2-entry-point").is_file() {
@@ -364,15 +530,37 @@ fn show_umu(a: &mut Vec<String>, umu: &Path, id: &GameId) -> anyhow::Result<()> 
     Ok(())
 }
 
+/// What is shown, outer folders first, so that one in another keeps its own rule: the game's
+/// folder stays writable in a read-only `/mnt/Games`.
+fn arrange(launch: Vec<(PathBuf, bool)>, extra: &[&SharedFolder]) -> Vec<(PathBuf, bool)> {
+    let mut all: BTreeMap<PathBuf, bool> = extra
+        .iter()
+        .map(|f| (f.path.clone(), f.write))
+        .collect();
+    // The launch's own rule wins: Proton stays read-only, the game's folder writable.
+    all.extend(launch);
+    all.into_iter().collect()
+}
+
+/// Whether the game gets shared memory numbers (System V) of its own: only without an X11
+/// display. The X server looks the numbers a program sends it up outside the sandbox. When
+/// another program's memory has the same number there, a GTK program takes X11's shared
+/// memory for working and is ended by the next, failing request. Keeping them apart would not
+/// protect that memory either: whoever reaches the X server can have it read there.
+fn own_memory(display: Option<&str>) -> bool {
+    display.is_none_or(str::is_empty)
+}
+
 /// `argv` started in the game's sandbox. What `read_only` holds can be read there, not
 /// changed.
 pub fn wrap(
     id: &GameId,
     argv: Vec<String>,
     env: &BTreeMap<String, String>,
-    network: bool,
+    sandbox: &Sandbox,
     read_only: Option<&Path>,
 ) -> anyhow::Result<Vec<String>> {
+    let network = sandbox.network;
     let bwrap = crate::start::find_in_path("bwrap")
         .context("the sandbox needs bubblewrap (the bwrap program); install it")?;
     let home = dirs::home_dir().context("no home folder")?;
@@ -382,12 +570,14 @@ pub fn wrap(
     let mut a: Vec<String> = vec![
         s(&bwrap),
         "--die-with-parent".into(),
-        // The game sees none of Arkor's processes, no shared memory of others and
-        // its own host name: it cannot watch, signal or talk to anything outside.
+        // The game sees none of Arkor's processes and its own host name: it cannot
+        // watch or signal anything outside.
         "--unshare-pid".into(),
-        "--unshare-ipc".into(),
         "--unshare-uts".into(),
     ];
+    if own_memory(std::env::var("DISPLAY").ok().as_deref()) {
+        a.push("--unshare-ipc".into());
+    }
     if !network {
         a.push("--unshare-net".into());
     }
@@ -473,14 +663,32 @@ pub fn wrap(
     .filter(|p| p.is_absolute())
     .collect();
     let umu = home.join(".local/share/umu");
+    let mut binds: Vec<(PathBuf, bool)> = Vec::new();
     for dir in needed(&argv, &env, &home, &places) {
         if dir == umu {
             show_umu(&mut a, &dir, id)?;
             continue;
         }
-        let ro = shared.iter().any(|p| dir.starts_with(p));
-        let how = if ro { "--ro-bind" } else { "--bind" };
-        a.extend([how.into(), s(&dir), s(&dir)]);
+        let write = !shared.iter().any(|p| dir.starts_with(p));
+        binds.push((dir, write));
+    }
+    let extra = shown(&sandbox.folders);
+    for dir in arrange(binds, &extra) {
+        let how = if dir.1 { "--bind" } else { "--ro-bind" };
+        a.extend([how.into(), s(&dir.0), s(&dir.0)]);
+    }
+    // The runtime's own container shows what it is told to; what may be written to was
+    // settled above.
+    if !extra.is_empty() {
+        let list = env
+            .entry("PRESSURE_VESSEL_FILESYSTEMS_RW".into())
+            .or_default();
+        for f in &extra {
+            if !list.is_empty() {
+                list.push(':');
+            }
+            list.push_str(&s(&f.path));
+        }
     }
     // MangoHud writes its benchmark logs there.
     if let Some(dir) = arkor_core::bench::default_dir() {
@@ -600,12 +808,139 @@ mod tests {
     }
 
     #[test]
+    fn memory_numbers_are_shared_with_an_x_server() {
+        assert!(!own_memory(Some(":0")));
+        assert!(own_memory(Some("")) && own_memory(None));
+    }
+
+    #[test]
     fn folders_at_the_root_are_shown_but_not_the_systems() {
         let place = |p: &str| place_of(Path::new(p), &[PathBuf::from("/home/me")]);
         assert_eq!(place("/games/Robo/Robo.exe"), Some("/games".into()));
         assert_eq!(place("/home/me/Games/x"), Some("/home/me".into()));
         assert_eq!(place("/usr/bin/umu-run"), None);
         assert_eq!(place("/"), None);
+    }
+
+    #[test]
+    fn what_a_start_wrote_goes_when_it_ends() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let all = tmp.path().join("game");
+        let shut = |name: &str| {
+            let dir = all.join(name).join("work/work");
+            std::fs::create_dir_all(dir.join("x")).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        };
+        // One left behind (no such process), one of an earlier Arkor, one still running.
+        for name in ["4999999", "steamrt4", "1"] {
+            shut(name);
+        }
+        clear_ended(&all);
+        let left: Vec<_> = std::fs::read_dir(&all)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["1"]);
+        drop(Layer(all.join("1")));
+        assert!(!all.join("1").exists());
+        // A link in it is not followed.
+        let other = tmp.path().join("other");
+        std::fs::create_dir_all(other.join("kept")).unwrap();
+        std::fs::create_dir_all(all.join("2")).unwrap();
+        std::os::unix::fs::symlink(&other, all.join("2/link")).unwrap();
+        clear(&all.join("2"));
+        assert!(other.join("kept").is_dir() && !all.join("2").exists());
+    }
+
+    #[test]
+    fn folders_that_can_be_shown() {
+        let home = Path::new("/home/me");
+        let own = [home.join(".local/share/arkor")];
+        let ok = |p: &str| judge(Path::new(p), home, &own);
+        for p in [
+            "/home/me/Games",
+            "/home/me/.local/share/Steam/steamapps/common/Game",
+            "/home/me/.config/some-emulator",
+            "/mnt/Games",
+            "/run/media/me/Disk",
+            "/games/x",
+            "/games",
+        ] {
+            assert_eq!(ok(p), Ok(()), "{p}");
+        }
+        for p in [
+            "/", "/home", "/home/me", "/mnt", "/run", "/run/media", "/media", "/usr/share",
+            "/etc", "/var/lib", "/boot", "/tmp/x",
+        ] {
+            assert_eq!(ok(p), Err(Refused::TooMuch), "{p}");
+        }
+        for p in [
+            "/home/me/.ssh",
+            "/home/me/.ssh/keys",
+            "/home/me/.config",
+            "/home/me/.local",
+            "/home/me/.local/share",
+            "/home/me/.local/share/arkor/stores",
+            "/home/me/.local/share/Steam",
+            "/home/me/.mozilla/firefox",
+            "/home/me/.var/app/org.mozilla.firefox",
+        ] {
+            assert_eq!(ok(p), Err(Refused::Private), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_link_put_in_place_of_a_folder_is_not_followed() {
+        let tmp = tempfile::Builder::new()
+            .prefix("arkor-share")
+            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+            .unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let (saves, other) = (base.join("saves"), base.join("other"));
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        if shareable(&saves).is_err() {
+            return; // Built somewhere the sandbox never shows.
+        }
+        let folder = SharedFolder {
+            path: saves.clone(),
+            write: true,
+        };
+        assert_eq!(shown(std::slice::from_ref(&folder)).len(), 1);
+        std::fs::remove_dir(&saves).unwrap();
+        std::os::unix::fs::symlink(&other, &saves).unwrap();
+        assert!(shown(&[folder]).is_empty());
+        assert_eq!(shareable(&base.join("gone")), Err(Refused::Gone));
+    }
+
+    #[test]
+    fn a_folder_in_another_keeps_its_own_rule() {
+        let extra = [
+            SharedFolder {
+                path: "/mnt/Games".into(),
+                write: false,
+            },
+            SharedFolder {
+                path: "/mnt/Games/Saves".into(),
+                write: true,
+            },
+        ];
+        let extra: Vec<&SharedFolder> = extra.iter().collect();
+        let launch = vec![(PathBuf::from("/mnt/Games/Robo"), true)];
+        let order: Vec<(String, bool)> = arrange(launch, &extra)
+            .into_iter()
+            .map(|(p, w)| (p.display().to_string(), w))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("/mnt/Games".to_string(), false),
+                ("/mnt/Games/Robo".to_string(), true),
+                ("/mnt/Games/Saves".to_string(), true),
+            ]
+        );
     }
 
     #[test]

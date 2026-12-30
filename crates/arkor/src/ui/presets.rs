@@ -178,8 +178,8 @@ impl Library {
                 "sandbox-net",
                 self.tr("Allow the internet", "İnternete izin ver"),
                 self.tr(
-                    "For online games. Your files stay hidden either way.",
-                    "Çevrim içi oyunlar için. Dosyaların her durumda gizli kalır.",
+                    "For online games. Your files stay hidden either way, but for the folders you add below.",
+                    "Çevrim içi oyunlar için. Aşağıda eklediğin klasörler dışında dosyaların yine gizli kalır.",
                 ),
                 sb.network,
             )
@@ -189,6 +189,7 @@ impl Library {
                 cx.notify();
             })),
         );
+        card = card.child(self.render_sandbox_folders(cx));
         if arkor_launch::start::find_in_path("bwrap").is_none() {
             card = card.child(widgets::label(self.tr(
                 "Bubblewrap (bwrap) is not installed; the game will not start until it is.",

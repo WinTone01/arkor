@@ -48,6 +48,8 @@ pub(super) enum GameOpt {
     Proton,
     ProtonLog,
     LinuxRuntime,
+    /// A folder the sandboxed game sees, by its place in the list.
+    SandboxFolder(usize),
     /// The emulator an emulator game plays with.
     Emulator,
     /// The graphics card the game renders on.
@@ -168,14 +170,6 @@ const METRICS: [Metric; 13] = [
     Metric::ShowFpsLimit,
     Metric::Fsr,
     Metric::Hdr,
-];
-
-const RUNTIMES: [&str; 5] = [
-    "umu-steamrt4",
-    "umu-sniper",
-    "umu-soldier",
-    "umu-scout",
-    "disable-runtime",
 ];
 
 const RESOLUTIONS: [&str; 6] = [
@@ -321,20 +315,12 @@ impl Library {
             GameOpt::Gpu => std::iter::once((s(self.tr("Automatic", "Otomatik")), String::new()))
                 .chain(self.tools.cards.iter().map(|c| (c.label(), c.slot.clone())))
                 .collect(),
-            GameOpt::LinuxRuntime => std::iter::once((
-                s(self.tr("Steam Runtime 4 (default)", "Steam Runtime 4 (varsayılan)")),
-                String::new(),
-            ))
-            .chain(RUNTIMES.iter().skip(1).map(|r| {
-                let label = match *r {
-                    "disable-runtime" => self.tr("None (run directly)", "Yok (doğrudan çalıştır)"),
-                    "umu-sniper" => "Steam Runtime 3 (sniper)",
-                    "umu-soldier" => "Steam Runtime 2 (soldier)",
-                    _ => "Steam Runtime 1 (scout)",
-                };
-                (s(label), s(r))
-            }))
-            .collect(),
+            GameOpt::LinuxRuntime => self.runtime_choices(),
+            GameOpt::SandboxFolder(_) => vec![
+                (s(self.tr("Read only", "Salt okunur")), s("ro")),
+                (s(self.tr("Read and change", "Okuma ve yazma")), s("rw")),
+                (s(self.tr("Remove", "Kaldır")), s("remove")),
+            ],
             GameOpt::Category => {
                 let mut out = vec![(s(self.tr("None", "Yok")), String::new())];
                 out.extend(self.categories().into_iter().map(|c| (c.clone(), c)));
@@ -416,6 +402,10 @@ impl Library {
             GameOpt::HudAlpha => (self.hud().background_alpha / 10 * 10).to_string(),
             GameOpt::Cas => (p.vkbasalt.cas_sharpness / 10 * 10).to_string(),
             GameOpt::LinuxRuntime => p.linux_runtime.clone().unwrap_or_default(),
+            GameOpt::SandboxFolder(n) => match p.sandbox.folders.get(n) {
+                Some(f) if f.write => "rw".into(),
+                _ => "ro".into(),
+            },
             GameOpt::Gpu => p.gpu.clone().unwrap_or_default(),
             GameOpt::Emulator => match self.entry().map(|e| &e.kind) {
                 Some(GameKind::Emulated { emulator, .. }) => emulator.clone().unwrap_or_default(),
@@ -649,6 +639,11 @@ impl Library {
                     if !effects.iter().any(|e| e == "cas") {
                         effects.push("cas".into());
                     }
+                }
+            }
+            GameOpt::SandboxFolder(n) => {
+                if let Some(f) = self.profile.sandbox.folders.get(n).cloned() {
+                    self.sandbox_folder(&f.path, (key != "remove").then_some(key == "rw"));
                 }
             }
             GameOpt::LinuxRuntime => {
@@ -937,8 +932,12 @@ impl Library {
                 "Sorun bulmak için ayrıntılı kayıt tutar.",
             ),
             GameOpt::LinuxRuntime => t(
-                "A container that gives the game the libraries it expects.",
-                "Oyuna beklediği kütüphaneleri veren bir kap.",
+                "Where the game runs. Automatic looks at the libraries it needs.",
+                "Oyunun çalıştığı ortam. Otomatik, ihtiyaç duyduğu kütüphanelere bakar.",
+            ),
+            GameOpt::SandboxFolder(_) => t(
+                "The sandboxed game sees this folder.",
+                "Yalıtılmış oyun bu klasörü görür.",
             ),
             GameOpt::Emulator => t(
                 "Which emulator plays it.",
@@ -982,8 +981,8 @@ impl Library {
                 "Güvenmediğin bir oyun için internet yok, dosyalarına erişim yok.",
             ),
             GameOpt::SandboxNet => t(
-                "Let the sandboxed game go online. Your files stay hidden.",
-                "Yalıtılmış oyunun internete çıkmasına izin ver. Dosyaların gizli kalır.",
+                "Let the sandboxed game go online. Your files stay hidden, but for the folders you show it.",
+                "Yalıtılmış oyunun internete çıkmasına izin ver. Gösterdiğin klasörler dışında dosyaların gizli kalır.",
             ),
             GameOpt::Anr => t(
                 "AI frame generation in place of DLSS frame generation. Brings its own OptiScaler.",
@@ -1346,13 +1345,46 @@ impl Library {
                     label,
                     self.game_opt_value(opt),
                 );
-                item.sub = self.game_opt_help(opt).to_string();
+                item.sub = match opt {
+                    GameOpt::LinuxRuntime => self.runtime_note(),
+                    _ => None,
+                }
+                .unwrap_or_else(|| self.game_opt_help(opt).to_string());
                 let mut row = Row::new(Kind::Line, vec![item]);
                 if n == 0 {
                     row.title = title.clone();
                 }
                 rows.push(row);
             }
+        }
+        if c == GameCat::Compatibility && p.sandbox.enabled && !steam {
+            for (n, f) in p.sandbox.folders.iter().enumerate() {
+                let opt = GameOpt::SandboxFolder(n);
+                let mut item = Item::line(
+                    Act::Opt(Opt::Game(opt)),
+                    "folder",
+                    f.path.display().to_string(),
+                    self.game_opt_value(opt),
+                );
+                item.sub = self.game_opt_help(opt).to_string();
+                let mut row = Row::new(Kind::Line, vec![item]);
+                if n == 0 {
+                    row.title = Some(t("Folders the sandbox shows", "Yalıtımın gösterdiği klasörler").into());
+                }
+                rows.push(row);
+            }
+            let mut item = Item::line(
+                Act::Folder(super::console::FolderFor::Sandbox),
+                "folder-open",
+                t("Show it another folder", "Başka klasör göster"),
+                Value::None,
+            );
+            item.sub = t(
+                "For programs that open files from elsewhere. Only to read, unless you allow changes.",
+                "Dosyaları başka yerden açan programlar için. Değişikliğe izin vermezsen yalnızca okur.",
+            )
+            .into();
+            rows.push(Row::new(Kind::Line, vec![item]));
         }
         if c == GameCat::Game {
             rows.push(Row::new(

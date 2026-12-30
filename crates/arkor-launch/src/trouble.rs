@@ -12,12 +12,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use arkor_core::library::{GameKind, Library, LibraryGame};
+use arkor_core::profile::NO_RUNTIME;
 use arkor_core::{GameId, Global, HudMode, LsfgMode, Profile, paths};
 
 use crate::components::Latest;
 use crate::optiscaler::{Manifest, Mod};
 use crate::shops::{self, Shop};
-use crate::{admin, compat, tools};
+use crate::{admin, compat, linux_env, tools};
 
 /// What is wrong.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -50,6 +51,8 @@ pub enum Cause {
     DotNet,
     Media,
     SharedLibrary(String),
+    /// A command the Linux game calls is not in its runtime.
+    Command(String),
     AntiCheat,
     /// The makers keep Linux out, or it does not work yet.
     AntiCheatBlocked,
@@ -97,7 +100,9 @@ pub enum Fix {
     Packages(Vec<&'static str>),
     Mount,
     RemoveMod(Mod),
-    /// Run the Linux game in this Steam Linux Runtime (`None`: without one).
+    /// Start the Linux game once in this Steam Linux Runtime, or directly (`NO_RUNTIME`).
+    TryRuntime(&'static str),
+    /// The same as its setting.
     LinuxRuntime(&'static str),
 }
 
@@ -153,6 +158,10 @@ pub struct Facts {
     pub mods: Vec<Mod>,
     pub compat: Option<compat::Compat>,
     pub logged_in: bool,
+    /// Where the Linux game ran last: a runtime, or `NO_RUNTIME`.
+    pub ran_in: String,
+    /// Libraries and commands the log misses that this system has and that runtime does not.
+    pub only_here: BTreeSet<String>,
 }
 
 /// The least room a prefix needs to be set up.
@@ -237,7 +246,26 @@ impl Facts {
                 (name, there)
             });
         let steam = matches!(game.kind, GameKind::Steam { .. });
+        let (ran_in, only_here) = match game.kind {
+            GameKind::Linux => {
+                let ran_in = ran_in(&log).unwrap_or_else(|| {
+                    profile.runtime().map(str::to_string).unwrap_or_else(|| {
+                        let own = crate::start::own_library_path(profile);
+                        linux_env::choose(&game.exe, own).value.to_string()
+                    })
+                });
+                let missed = log
+                    .lines()
+                    .filter_map(|l| missing_library(l).or_else(|| missing_command(l)))
+                    .collect();
+                let only = linux_env::only_here(&ran_in, &missed);
+                (ran_in, only)
+            }
+            _ => Default::default(),
+        };
         Facts {
+            ran_in,
+            only_here,
             log,
             detail,
             steam,
@@ -443,6 +471,70 @@ fn verb(dll: &str) -> Option<&'static str> {
     })
 }
 
+/// Where the log says the Linux game ran.
+fn ran_in(log: &str) -> Option<String> {
+    let value = log
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix(linux_env::RAN_IN))?;
+    Some(value.trim().to_string())
+}
+
+/// The loader's words for a library it cannot find: of the program itself ("error while
+/// loading shared libraries: X: …") or one asked for later ("X: cannot open shared object
+/// file: …").
+fn missing_library(line: &str) -> Option<String> {
+    let before = match line.split_once("error while loading shared libraries:") {
+        Some((_, rest)) => rest.split(':').next()?,
+        None => line.split_once(": cannot open shared object file")?.0,
+    };
+    let name = before
+        .split_whitespace()
+        .last()?
+        .trim_matches(|c: char| "\"'`‘’()[]".contains(c));
+    let name = name.rsplit('/').next()?;
+    name.contains(".so").then(|| name.to_string())
+}
+
+/// The shell's or `env`'s words for a command that is not there.
+fn missing_command(line: &str) -> Option<String> {
+    let line = line.trim();
+    let name = if let Some(rest) = line
+        .strip_prefix("env: ")
+        .or_else(|| line.strip_prefix("/usr/bin/env: "))
+    {
+        rest.strip_suffix(": No such file or directory")?
+    } else {
+        // "start.sh: line 3: umu-run: command not found", in dash "start.sh: 3: x: not found".
+        let rest = line
+            .strip_suffix(": command not found")
+            .or_else(|| line.strip_suffix(": not found"))?;
+        let (place, name) = rest.rsplit_once(": ")?;
+        let number = place.rsplit([' ', ':']).next()?;
+        number.parse::<u32>().ok()?;
+        name
+    };
+    let name = name.trim_matches(|c: char| "'‘’`\"".contains(c));
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.+".contains(c);
+    (!name.is_empty() && name.chars().all(plain)).then(|| name.to_string())
+}
+
+/// Other places for the Linux game to run in: directly, when what it misses is only there,
+/// then the runtimes it did not run in.
+fn elsewhere(f: &Facts, missed: &str) -> Vec<Fix> {
+    let mut out = Vec::new();
+    if f.only_here.contains(missed) {
+        out.extend([Fix::TryRuntime(NO_RUNTIME), Fix::LinuxRuntime(NO_RUNTIME)]);
+    }
+    out.extend(
+        linux_env::RUNTIMES
+            .into_iter()
+            .filter(|r| *r != f.ran_in)
+            .map(Fix::TryRuntime),
+    );
+    out
+}
+
 /// What a line of a log tells, if anything. Only what is a reason for a game not to start:
 /// the logs of games that run well are full of "error" and "failed", too.
 fn read_line(line: &str, detail: bool) -> Option<Cause> {
@@ -564,12 +656,11 @@ fn read_line(line: &str, detail: bool) -> Option<Cause> {
     {
         return Some(Cause::SteamNeeded);
     }
-    if has("error while loading shared libraries:")
-        && let Some(lib) = l.split("shared libraries:").nth(1)
-    {
-        return Some(Cause::SharedLibrary(
-            lib.split(':').next().unwrap_or(lib).trim().to_string(),
-        ));
+    if let Some(lib) = missing_library(line) {
+        return Some(Cause::SharedLibrary(lib));
+    }
+    if let Some(name) = missing_command(line) {
+        return Some(Cause::Command(name));
     }
     if has("err:") && (has("winegstreamer") || has("mfplat") || has("wmvcore")) {
         return Some(Cause::Media);
@@ -712,12 +803,18 @@ pub fn problems(f: &Facts, ended: Option<Ended>) -> Vec<Problem> {
                 v.extend(repair(f));
                 v
             }
-            Cause::SharedLibrary(_) if !f.windows => vec![
-                Fix::LinuxRuntime("umu-steamrt4"),
-                Fix::LinuxRuntime("umu-sniper"),
-                Fix::LinuxRuntime("umu-scout"),
-            ],
+            // Programs try libraries they can do without, and go on: only the loader's last
+            // word counts, or one that is there outside the runtime.
+            Cause::SharedLibrary(lib)
+                if !f.only_here.contains(lib)
+                    && !line.contains("error while loading shared libraries:") =>
+            {
+                continue;
+            }
+            Cause::SharedLibrary(lib) if !f.windows => elsewhere(f, lib),
             Cause::SharedLibrary(_) => vec![Fix::Runtime],
+            Cause::Command(name) if !f.only_here.contains(name) => continue,
+            Cause::Command(name) => elsewhere(f, name),
             Cause::Media => protons(f, false)
                 .into_iter()
                 .filter(|p| matches!(p, Fix::Proton(n) if n.contains("GE")))
@@ -798,7 +895,8 @@ impl Cause {
             Cause::NoVulkan(false) | Cause::PreLaunch | Cause::Wrapper(_) | Cause::Gamescope => 3,
             Cause::WineVersion | Cause::Namespaces | Cause::Runtime => 4,
             Cause::AntiCheatBlocked => 5,
-            Cause::Vulkan | Cause::Dll(_) | Cause::DotNet | Cause::SharedLibrary(_) => 6,
+            Cause::Vulkan | Cause::Dll(_) | Cause::DotNet => 6,
+            Cause::SharedLibrary(_) | Cause::Command(_) => 6,
             Cause::AntiCheat | Cause::SteamNeeded | Cause::DeviceLost | Cause::OpenFiles => 7,
             Cause::Media | Cause::NoVulkan(true) | Cause::Borked => 8,
             Cause::NoNetwork | Cause::Mods(_) => 9,
@@ -906,6 +1004,9 @@ pub struct Trial {
     pub plain: bool,
     /// Proton writes everything down.
     pub detail: bool,
+    /// The Linux game runs in this runtime, or directly (`NO_RUNTIME`). The sandbox and its
+    /// network stay as they are set.
+    pub runtime: Option<&'static str>,
 }
 
 pub const TRIAL_ENV: &str = "ARKOR_TRIAL";
@@ -915,7 +1016,7 @@ impl Trial {
         match (self.plain, self.detail) {
             (true, _) => Some("plain"),
             (_, true) => Some("detail"),
-            _ => None,
+            _ => self.runtime,
         }
     }
 
@@ -924,6 +1025,10 @@ impl Trial {
         Trial {
             plain: v == "plain",
             detail: v == "detail",
+            runtime: linux_env::RUNTIMES
+                .into_iter()
+                .chain([NO_RUNTIME])
+                .find(|r| *r == v),
         }
     }
 
@@ -1177,6 +1282,51 @@ mod tests {
     }
 
     #[test]
+    fn a_library_only_this_system_has() {
+        let line = "./vodka: error while loading shared libraries: libwebkit2gtk-4.1.so.0: cannot open shared object file: No such file or directory\n";
+        let mut f = facts(&format!("{}umu-steamrt4\n{line}", linux_env::RAN_IN));
+        f.windows = false;
+        f.ran_in = ran_in(&f.log).unwrap();
+        let others = ["umu-sniper", "umu-soldier", "umu-scout"].map(Fix::TryRuntime);
+        assert_eq!(problems(&f, None)[0].fixes, others);
+        f.only_here.insert("libwebkit2gtk-4.1.so.0".into());
+        let fixes = &problems(&f, None)[0].fixes;
+        assert_eq!(
+            fixes[..2],
+            [Fix::TryRuntime(NO_RUNTIME), Fix::LinuxRuntime(NO_RUNTIME)]
+        );
+        assert_eq!(fixes[2..], others);
+        // It ran directly already: only the runtimes are left.
+        f.ran_in = NO_RUNTIME.into();
+        f.only_here.clear();
+        assert_eq!(problems(&f, None)[0].fixes.len(), 4);
+    }
+
+    #[test]
+    fn commands_and_libraries_games_ask_for() {
+        for (line, name) in [
+            ("./start.sh: line 3: umu-run: command not found", Some("umu-run")),
+            ("./start.sh: 3: umu-run: not found", Some("umu-run")),
+            ("/usr/bin/env: ‘python3’: No such file or directory", Some("python3")),
+            ("env: 'python3': No such file or directory", Some("python3")),
+            ("texture: rock: not found", None),
+            ("ERROR: 404: not found", None),
+        ] {
+            assert_eq!(missing_command(line).as_deref(), name, "{line}");
+        }
+        assert_eq!(
+            missing_library("dlopen failed: libGLU.so.1: cannot open shared object file: No such file").as_deref(),
+            Some("libGLU.so.1")
+        );
+        // Asked for and done without, or not there either: nothing to say.
+        let mut f = facts("libfoo.so.1: cannot open shared object file\nx.sh: line 1: foo: command not found\n");
+        f.windows = false;
+        assert_eq!(causes(&f), [Cause::Unknown]);
+        f.only_here.insert("foo".into());
+        assert_eq!(causes(&f)[0], Cause::Command("foo".into()));
+    }
+
+    #[test]
     fn missing_proton() {
         let mut f = facts("");
         f.proton = Some(("GE-Proton9-1".into(), false));
@@ -1214,7 +1364,7 @@ mod tests {
         g.env.insert("A".into(), "1".into());
         Trial {
             plain: true,
-            detail: false,
+            ..Trial::default()
         }
         .apply(&id, &mut p, &mut g);
         assert_eq!(p.proton.as_deref(), Some("X"));

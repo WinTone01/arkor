@@ -349,6 +349,37 @@ pub fn ensure_runtime(update: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The same for the runtime a Linux game was set to (`umu-sniper`…), when it is not there
+/// yet. Done by Arkor before the game starts: one in a sandbox has no network for it.
+pub fn ensure_runtime_of(value: &str) -> anyhow::Result<()> {
+    use crate::linux_env::installed;
+    if installed(value).is_some() {
+        return Ok(());
+    }
+    let name = crate::linux_env::label(value).unwrap_or(value);
+    eprintln!("arkor: downloading {name}, which this game uses");
+    let umu = crate::start::umu_run()?;
+    let out = std::process::Command::new(umu)
+        .arg("/usr/bin/true")
+        .env("PROTONPATH", value)
+        .env("GAMEID", "umu-arkor-runtime")
+        .env("UMU_NO_PROTON", "1")
+        .env("UMU_RUNTIME_UPDATE", "0")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .context("running umu-run")?;
+    // umu ends well even when it could not.
+    anyhow::ensure!(
+        installed(value).is_some(),
+        "{name} could not be downloaded: {}",
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .last()
+            .unwrap_or("")
+    );
+    Ok(())
+}
+
 /// Before a game that runs through umu: refresh umu-run and the anti-cheat runtimes, and
 /// the game's "Latest" Proton if it uses one. `update` false (automatic updates off) only
 /// downloads what is missing. Problems are printed, never fatal: the game still starts.

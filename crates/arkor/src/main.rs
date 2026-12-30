@@ -387,7 +387,7 @@ fn main() -> anyhow::Result<()> {
                     let file = std::path::absolute(arg(&args, 3)?)?;
                     let sandbox = arkor_core::profile::Sandbox {
                         enabled: true,
-                        network: false,
+                        ..Default::default()
                     };
                     let on = args.get(4).is_some_and(|a| a == "--sandbox");
                     start::run_in_prefix(&prefix, &file, on.then_some(&sandbox))?;

@@ -31,6 +31,8 @@ pub(super) struct TroubleUi {
     pub(super) trial: Option<(GameId, Trial)>,
     /// This game is running as a trial.
     trying: Option<(GameId, Trial)>,
+    /// Where this Linux game was tried last, to keep it.
+    tried_in: Option<(GameId, &'static str)>,
 }
 
 impl Library {
@@ -63,6 +65,30 @@ impl Library {
                 )
                 .into(),
             );
+        }
+        if let Some(value) = trial.runtime {
+            self.trouble.tried_in = Some((id.clone(), value));
+            let name = self.runtime_name(value);
+            self.status = Some(
+                match ended.secs > 60 {
+                    true => format!(
+                        "{name}: {}",
+                        self.tr(
+                            "it ran. You can keep this in \"Why did it not start?\".",
+                            "çalıştı. \"Neden açılmadı?\" bölümünden bu oyun için kaydedebilirsin.",
+                        )
+                    ),
+                    false => format!(
+                        "{name}: {}",
+                        self.tr(
+                            "tried once. The game's settings did not change.",
+                            "bir kez denendi. Oyunun ayarları değişmedi.",
+                        )
+                    ),
+                }
+                .into(),
+            );
+            self.trouble_load(id, cx);
         }
         if trial.detail {
             self.trouble_load(id, cx);
@@ -134,10 +160,14 @@ impl Library {
             return cx.notify();
         }
         match fix {
-            Fix::Detail | Fix::Plain => {
+            Fix::Detail | Fix::Plain | Fix::TryRuntime(_) => {
                 let trial = Trial {
                     plain: fix == Fix::Plain,
                     detail: fix == Fix::Detail,
+                    runtime: match fix {
+                        Fix::TryRuntime(r) => Some(r),
+                        _ => None,
+                    },
                 };
                 self.trouble.trial = Some((id, trial));
                 self.trouble_again(cx);
@@ -208,6 +238,40 @@ impl Library {
         } else {
             self.play(cx);
         }
+    }
+
+    /// Where the game was tried last, when its settings say something else.
+    fn trouble_tried_in(&self) -> Option<&'static str> {
+        let (of, value) = self.trouble.tried_in.as_ref()?;
+        let other = self.profile.runtime() != Some(value);
+        (other && self.selected_id().as_ref() == Some(of)).then_some(*value)
+    }
+
+    /// Makes it the game's setting.
+    pub(super) fn trouble_keep(&mut self, cx: &mut Context<Self>) {
+        if let Some(value) = self.trouble_tried_in() {
+            self.trouble_fix(Fix::LinuxRuntime(value), cx);
+            // Not while the game runs.
+            if self.profile.runtime() != Some(value) {
+                return;
+            }
+            self.status = Some(
+                format!(
+                    "{}: {}",
+                    self.tr("Saved for this game", "Bu oyun için kaydedildi"),
+                    self.runtime_name(value)
+                )
+                .into(),
+            );
+        }
+    }
+
+    fn trouble_keep_text(&self, value: &str) -> String {
+        format!(
+            "{}: {}",
+            self.tr("Save for this game", "Bu oyun için kaydet"),
+            self.runtime_name(value)
+        )
     }
 
     /// The settings as they were before the fixes.
@@ -412,8 +476,21 @@ impl Library {
             Cause::SharedLibrary(l) => (
                 format!("{}: {l}", t("A library is missing", "Bir kütüphane eksik")),
                 t(
-                    "Steam's Linux runtimes bring the usual ones.",
-                    "Steam'in Linux çalışma ortamları yaygın olanları getirir.",
+                    "The place the game runs in does not have it; another one may.",
+                    "Oyunun çalıştığı ortamda yok; başka bir ortamda olabilir.",
+                ),
+            ),
+            Cause::Command(c) => (
+                format!(
+                    "{}: {c}",
+                    t(
+                        "The game's runtime does not have this program",
+                        "Oyunun çalışma ortamında bu program yok"
+                    )
+                ),
+                t(
+                    "It is on your system: the game may run directly.",
+                    "Sisteminde var: oyun doğrudan çalışabilir.",
                 ),
             ),
             Cause::AntiCheat => (
@@ -632,15 +709,25 @@ impl Library {
                 ),
                 "trash",
             ),
-            Fix::LinuxRuntime(r) => (
-                format!(
-                    "{} {}",
-                    t("Run in", "Şununla çalıştır:"),
-                    r.trim_start_matches("umu-")
-                ),
-                none,
-                "box",
-            ),
+            Fix::TryRuntime(r) => {
+                let mut note = match self.profile.sandbox.enabled {
+                    true => t(
+                        "Nothing is saved. The sandbox and its internet setting stay as they are.",
+                        "Hiçbir şey kaydedilmez. Yalıtım ve internet ayarı olduğu gibi kalır.",
+                    ),
+                    false => t("Nothing is saved.", "Hiçbir şey kaydedilmez."),
+                };
+                // Only offered then.
+                if *r == arkor_core::profile::NO_RUNTIME {
+                    note = format!("{} {note}", t("Your system has it.", "Sisteminde var."));
+                }
+                (
+                    format!("{}: {}", t("Try once", "Bir kez dene"), self.runtime_name(r)),
+                    note,
+                    "play",
+                )
+            }
+            Fix::LinuxRuntime(r) => (self.trouble_keep_text(r), none, "box"),
         }
     }
 
@@ -669,6 +756,14 @@ impl Library {
             self.tr("The log", "Günlük"),
             false,
         ));
+        if let Some(value) = self.trouble_tried_in() {
+            pills.push(Item::pill(
+                Act::TroubleKeep,
+                "check",
+                self.trouble_keep_text(value),
+                false,
+            ));
+        }
         if self.trouble_can_undo() {
             pills.push(Item::pill(
                 Act::TroubleUndo,
@@ -806,6 +901,13 @@ impl Library {
         );
         if self.trouble.looking {
             head = head.child(self.loading_inline(self.tr("Looking…", "Bakılıyor…")));
+        }
+        if let Some(value) = self.trouble_tried_in() {
+            head = head.child(
+                style::button("trouble-keep", self.trouble_keep_text(value), true)
+                    .child(style::icon("check", 13., pal::on_accent()))
+                    .on_click(cx.listener(|this, _, _, cx| this.trouble_keep(cx))),
+            );
         }
         if self.trouble_can_undo() {
             head = head.child(

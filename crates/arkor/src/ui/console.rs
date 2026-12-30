@@ -314,6 +314,8 @@ pub(super) enum Act {
     Fix(usize, usize),
     TroubleLog,
     TroubleUndo,
+    /// Keep where the game was tried.
+    TroubleKeep,
     SteamDlc(u32, u32, bool),
     WorkshopMenu(u32, String),
     SteamWorkshop(u32, String, bool),
@@ -682,6 +684,8 @@ pub(super) enum FolderFor {
     Roms,
     /// The folder of the user's BIOS files.
     Bios,
+    /// A folder the sandboxed game may see.
+    Sandbox,
 }
 
 /// The picture behind the screen.

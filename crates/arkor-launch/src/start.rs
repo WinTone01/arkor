@@ -212,6 +212,43 @@ fn emulated_game(
     crate::run(id, &argv, &command.env, Some(&command.cwd))
 }
 
+/// The runtime this start of a Linux game uses, there to be used; `None` to run directly.
+fn linux_runtime(profile: &Profile, exe: &Path, update: bool) -> anyhow::Result<Option<String>> {
+    use crate::linux_env;
+    use arkor_core::profile::NO_RUNTIME;
+    let trial = crate::trouble::Trial::from_env().runtime;
+    let value = match trial.or(profile.runtime()) {
+        Some(r) => r.to_string(),
+        None => {
+            // The runtime has to be there to be looked at.
+            crate::components::before_launch(update, None);
+            let choice = linux_env::choose(exe, own_library_path(profile));
+            for l in &choice.lacks {
+                eprintln!(
+                    "arkor: Steam Runtime 4 does not have {}, {}",
+                    l.name,
+                    if l.here { "this system does" } else { "nor does this system" }
+                );
+            }
+            choice.value.to_string()
+        }
+    };
+    eprintln!("{}{value}", linux_env::RAN_IN);
+    if value == NO_RUNTIME {
+        return Ok(None);
+    }
+    if trial.or(profile.runtime()).is_some() {
+        crate::components::before_launch(update, None);
+    }
+    crate::components::ensure_runtime_of(&value)?;
+    Ok(Some(value))
+}
+
+/// `LD_LIBRARY_PATH` as the game's settings set it.
+pub fn own_library_path(profile: &Profile) -> Option<&str> {
+    profile.env.get("LD_LIBRARY_PATH").map(String::as_str)
+}
+
 fn run_target(id: &GameId, target: ExeTarget) -> anyhow::Result<i32> {
     anyhow::ensure!(
         target.needs_start() || target.exe.is_file(),
@@ -225,9 +262,8 @@ fn run_target(id: &GameId, target: ExeTarget) -> anyhow::Result<i32> {
         let profile = Profile::load(id).unwrap_or_default();
         let mut command = Vec::new();
         let mut env = BTreeMap::new();
-        if let Some(runtime) = profile.runtime().map(str::to_string) {
+        if let Some(runtime) = linux_runtime(&profile, &target.exe, update)? {
             // umu runs native games inside the chosen Steam Linux Runtime container.
-            crate::components::before_launch(update, None);
             command.push(umu_run()?);
             env.insert("PROTONPATH".into(), runtime);
             env.insert("GAMEID".into(), crate::components::umu_game_id(&id.id));
@@ -420,11 +456,13 @@ fn run_tool(
             folder = file.parent();
         }
     }
+    let mut layer = None;
     if let Some(sandbox) = sandbox {
         // The sandbox's own folder is the one the game gets when it is added by this name.
         let name = prefix.file_name().unwrap_or_default().to_string_lossy();
         let id = GameId::new(Store::Local, name.into_owned());
-        argv = crate::sandbox::wrap(&id, argv, &env, sandbox.network, folder)?;
+        layer = Some(crate::sandbox::hold_layer(&id)?);
+        argv = crate::sandbox::wrap(&id, argv, &env, sandbox, folder)?;
     }
     let mut cmd = std::process::Command::new(&argv[0]);
     cmd.args(&argv[1..]);
@@ -434,7 +472,9 @@ fn run_tool(
     cmd.envs(&env)
         .env_remove("DISABLE_MANGOHUD")
         .env("MANGOHUD", "0");
-    cmd.status().context("running umu-run")
+    let status = cmd.status().context("running umu-run");
+    drop(layer);
+    status
 }
 
 /// A folder for a new prefix called after `name`, in the prefixes folder; one of its own.

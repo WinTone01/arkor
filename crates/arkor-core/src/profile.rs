@@ -42,6 +42,7 @@ pub struct Profile {
     pub umu_id: Option<String>,
     /// Linux games only: the Steam Linux Runtime they run in through umu (`umu-steamrt4`,
     /// `umu-sniper`, `umu-soldier`, `umu-scout`), or `disable-runtime` to run directly.
+    /// Unset: chosen at each start from what the game needs.
     /// `None` = the default, Steam Runtime 4 (as Faugus Launcher does).
     pub linux_runtime: Option<String>,
     /// Enabled one-click switches, by id (see `tweaks::TWEAKS`).
@@ -222,17 +223,13 @@ impl Default for Lsfg {
 
 /// `linux_runtime` value that runs a Linux game directly, without a runtime container.
 pub const NO_RUNTIME: &str = "disable-runtime";
-/// The runtime Linux games use unless chosen otherwise.
+/// The runtime Linux games use when nothing speaks against it.
 pub const DEFAULT_RUNTIME: &str = "umu-steamrt4";
 
 impl Profile {
-    /// The runtime a Linux game runs in, `None` when it runs directly.
+    /// The runtime (or `NO_RUNTIME`) chosen for a Linux game, `None` when Arkor chooses.
     pub fn runtime(&self) -> Option<&str> {
-        match self.linux_runtime.as_deref() {
-            None | Some("") => Some(DEFAULT_RUNTIME),
-            Some(NO_RUNTIME) => None,
-            Some(r) => Some(r),
-        }
+        self.linux_runtime.as_deref().filter(|r| !r.is_empty())
     }
 }
 
@@ -1015,17 +1012,30 @@ pub(crate) fn write_toml<T: Serialize>(path: &Path, value: &T) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     #[test]
-    fn linux_games_run_in_steam_runtime_4_by_default() {
+    fn the_runtime_is_automatic_unless_chosen() {
         let mut p = Profile::default();
-        assert_eq!(
-            p.runtime(),
-            Some(DEFAULT_RUNTIME),
-            "like Faugus: SteamRT4 unless chosen"
-        );
-        p.linux_runtime = Some("umu-sniper".into());
-        assert_eq!(p.runtime(), Some("umu-sniper"));
-        p.linux_runtime = Some(NO_RUNTIME.into());
-        assert_eq!(p.runtime(), None, "run directly");
+        assert_eq!(p.runtime(), None);
+        p.linux_runtime = Some(String::new());
+        assert_eq!(p.runtime(), None);
+        // What was chosen in earlier versions stays.
+        for r in ["umu-sniper", NO_RUNTIME, DEFAULT_RUNTIME] {
+            p.linux_runtime = Some(r.into());
+            assert_eq!(p.runtime(), Some(r));
+        }
+    }
+
+    #[test]
+    fn a_sandbox_without_folders_is_saved_as_before() {
+        let mut p = Profile::default();
+        p.sandbox.enabled = true;
+        let text = toml::to_string(&p).unwrap();
+        assert!(!text.contains("folders"), "{text}");
+        p.sandbox.folders.push(SharedFolder {
+            path: "/games/x".into(),
+            write: false,
+        });
+        let back: Profile = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back.sandbox, p.sandbox);
     }
 
     #[test]
@@ -1280,6 +1290,19 @@ pub struct Sandbox {
     pub enabled: bool,
     /// Let it use the network anyway (online games).
     pub network: bool,
+    /// Folders it sees besides its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<SharedFolder>,
+}
+
+/// A folder of the user's that a sandboxed game sees.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SharedFolder {
+    /// Without links in it (see `arkor_launch::sandbox::shareable`).
+    pub path: std::path::PathBuf,
+    /// It may change what is in there, too.
+    pub write: bool,
 }
 
 impl Sandbox {

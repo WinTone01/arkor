@@ -53,6 +53,7 @@ pub(crate) mod openings;
 mod palette;
 mod presets;
 mod protons;
+mod runtime_page;
 mod save_backups;
 mod saves;
 mod sgdb_picker;

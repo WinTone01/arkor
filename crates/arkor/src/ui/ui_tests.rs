@@ -1693,7 +1693,7 @@ fn trouble_is_found_fixed_and_undone() {
             id.clone(),
             arkor_launch::trouble::Trial {
                 plain: true,
-                detail: false,
+                ..Default::default()
             },
         ));
         assert!(l.trouble_trial(&id).plain);
@@ -2607,4 +2607,113 @@ fn steam_without_its_client_says_what_it_risks_first() {
         cx.notify();
     });
     cx.run_until_parked();
+}
+
+/// Where a Linux game runs is tried once before it is kept, and a sandboxed game is shown
+/// only folders that may be shown; both modes change the same settings.
+#[test]
+fn linux_game_environment_and_sandbox_folders() {
+    use super::console::{Act, FolderFor, Overlay, Screen};
+    use super::console_settings::{GameCat, GameOpt};
+    use arkor_core::profile::NO_RUNTIME;
+    use arkor_launch::trouble::Ended;
+    let _lock = super::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let home = scratch_home();
+    let root = home.path().canonicalize().unwrap();
+    let exe = root.join("start.sh");
+    std::fs::write(&exe, "#!/bin/sh\n").unwrap();
+    let mut lib = GameLibrary::load().unwrap();
+    let mut new = arkor_core::library::NewGame::windows("Vodka", exe);
+    new.kind = arkor_core::library::GameKind::Linux;
+    let entry = lib.add(new);
+    lib.save().unwrap();
+    let id: GameId = format!("local:{entry}").parse().unwrap();
+
+    let mut app = gpui_test::TestAppContext::single();
+    app.update(|cx| {
+        gpui::init(cx);
+        text_input::bind_keys(cx);
+    });
+    let page = id.to_string();
+    let (view, cx) = app.add_window_view(|_, _| {
+        let mut lib = Library::new();
+        lib.open(Some(&page));
+        lib
+    });
+    view.update(cx, |l, cx| l.runtime_look(cx));
+    cx.run_until_parked();
+    view.update(cx, |l, cx| {
+        // A script: the default, and it says why.
+        assert_eq!(l.runtime_choices().len(), 6);
+        assert!(l.runtime_choices()[0].0.contains("Steam Runtime 4"));
+        assert!(l.runtime_note().is_some());
+
+        // Tried once: nothing is saved, and only the next start is one.
+        l.profile.sandbox.enabled = true;
+        l.save();
+        l.trouble.trial = Some((
+            id.clone(),
+            arkor_launch::trouble::Trial {
+                runtime: Some(NO_RUNTIME),
+                ..Default::default()
+            },
+        ));
+        assert_eq!(l.trouble_trial(&id).text(), Some(NO_RUNTIME));
+        let ended = Ended {
+            code: Some(0),
+            secs: 90,
+        };
+        l.trouble_ended(&id, ended, cx);
+        let saved = || arkor_core::Profile::load(&id).unwrap();
+        assert_eq!(saved().linux_runtime, None);
+        l.trouble_keep(cx);
+        assert_eq!(saved().linux_runtime.as_deref(), Some(NO_RUNTIME));
+        assert!(saved().sandbox.enabled && !saved().sandbox.network);
+        assert!(l.runtime_note().is_none(), "chosen by hand now");
+        l.trouble_undo(cx);
+        assert_eq!(saved().linux_runtime, None);
+        assert!(l.trouble.trial.is_none());
+        assert_eq!(l.trouble_trial(&id).text(), None);
+
+        // The whole home folder and what holds logins are refused.
+        for bad in [root.clone(), root.join(".ssh"), root.join("gone")] {
+            if !bad.ends_with("gone") {
+                std::fs::create_dir_all(&bad).unwrap();
+            }
+            l.status = None;
+            l.sandbox_share(bad);
+            assert!(l.profile.sandbox.folders.is_empty() && l.status.is_some());
+        }
+    });
+    // Console mode: the folder it is shown, and what may be done there.
+    view.update_in(cx, |l, w, cx| {
+        l.console.on = true;
+        l.console_open(Screen::GameCat(entry.clone(), GameCat::Compatibility), cx);
+        let has = |l: &Library, act: &Act| {
+            l.console_rows()
+                .iter()
+                .any(|r| r.items.iter().any(|i| i.act == *act))
+        };
+        assert!(has(l, &Act::Folder(FolderFor::Sandbox)));
+        l.console_do(Act::Folder(FolderFor::Sandbox), w, cx);
+        assert!(matches!(
+            l.console.overlay,
+            Some(Overlay::Folder(FolderFor::Sandbox, _))
+        ));
+        l.console.overlay = None;
+        l.profile.sandbox.folders = vec![arkor_core::profile::SharedFolder {
+            path: root.join("Games"),
+            write: false,
+        }];
+        let folder = GameOpt::SandboxFolder(0);
+        assert!(has(l, &Act::Opt(super::console::Opt::Game(folder))));
+        l.game_opt_set(folder, "rw");
+        assert!(l.profile.sandbox.folders[0].write);
+        l.game_opt_set(folder, "remove");
+        assert!(l.profile.sandbox.folders.is_empty());
+        l.profile.sandbox.enabled = false;
+        assert!(!has(l, &Act::Folder(FolderFor::Sandbox)));
+    });
 }
