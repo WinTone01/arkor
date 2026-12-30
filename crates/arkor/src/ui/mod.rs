@@ -42,7 +42,6 @@ mod hud_editor;
 mod i18n;
 mod icons;
 mod intro;
-pub(crate) mod openings;
 mod kwin;
 mod library_groups;
 mod library_page;
@@ -50,6 +49,7 @@ mod library_views;
 mod loader;
 mod mods_page;
 mod now_playing;
+pub(crate) mod openings;
 mod palette;
 mod presets;
 mod protons;
@@ -208,7 +208,10 @@ pub struct Library {
     /// Steam without its client: its sign-in.
     steam_free: steam_free::SteamFreeUi,
     /// Which way the selected Steam game starts, for its app id and the user's choice.
-    steam_way: Option<((String, Option<bool>), Option<arkor_launch::shops::steam_free::Way>)>,
+    steam_way: Option<(
+        (String, Option<bool>),
+        Option<arkor_launch::shops::steam_free::Way>,
+    )>,
     /// The selected game's saves and the cloud's.
     saves: saves::SavesUi,
     mods: mods_page::ModsUi,
@@ -562,7 +565,10 @@ impl Library {
         self.game_tab = area.and_then(GameTab::from_name).unwrap_or_default();
         // `#smooth/framegen/lsfg`: and one setting's page.
         let (group, feature) = match group.and_then(|g| g.split_once('/')) {
-            Some((g, f)) => (Some(g), features::FEATURES.iter().find(|x| x.id == f).map(|x| x.id)),
+            Some((g, f)) => (
+                Some(g),
+                features::FEATURES.iter().find(|x| x.id == f).map(|x| x.id),
+            ),
             None => (group, None),
         };
         let group = group.and_then(features::group).map(|g| g.key);
@@ -888,7 +894,10 @@ impl Library {
         // Pages lay out their parts one under the other, as the page around them does.
         let content = content.flex().flex_col().gap(px(24.));
         // The bar above already leads back to the library; only other ways back are shown here.
-        let content = match self.back_target().filter(|(_, nav)| *nav != shell::Nav::Library) {
+        let content = match self
+            .back_target()
+            .filter(|(_, nav)| *nav != shell::Nav::Library)
+        {
             Some((label, nav)) => div().child(
                 div().flex().child(
                     style::back_link("page-back", label)
@@ -963,15 +972,20 @@ pub fn run(open: Option<String>, start_in_tray: bool) -> anyhow::Result<()> {
     // SAFETY: called before any threads are spawned. Games started from the UI get it
     // removed again (see `game_page::spawn_launch`).
     unsafe { std::env::set_var("DISABLE_MANGOHUD", "1") };
+    // Tells other starts (and `arkor nxm`) that this Arkor runs; held until it quits.
+    let _window_lock = match arkor_launch::instance::start(open.as_deref(), start_in_tray) {
+        arkor_launch::instance::Start::Here(lock) => lock,
+        arkor_launch::instance::Start::There => return Ok(()),
+    };
     // Logins an older Arkor kept as plain files.
     std::thread::spawn(arkor_launch::shops::vault::settle_all);
     let global = Global::load_or_import().unwrap_or_default();
-    // Tells `arkor nxm` that this Arkor takes Nexus links (held until it quits).
-    let _window_lock = arkor_launch::mods::nexus::hold_window_lock();
     gpui::application()
         .with_assets(icons::ArkorAssets)
         .run(move |cx: &mut App| {
             gpui::init(cx);
+            // GPUI would quit with the last window, tray icon or not (see `on_window_closed`).
+            cx.set_quit_mode(gpui::QuitMode::Explicit);
             cx.set_cursor_hide_mode(gpui::CursorHideMode::OnTyping);
             style::load_fonts(cx);
             app_icon::install();
@@ -1027,12 +1041,7 @@ pub fn run(open: Option<String>, start_in_tray: bool) -> anyhow::Result<()> {
             }
 
             if !(start_in_tray && has_tray) {
-                // Asked for, or chosen in the settings.
-                let open = match open.clone() {
-                    None if global.start_in_console => Some("console".into()),
-                    open => open,
-                };
-                *main.borrow_mut() = open_main(open, cx);
+                *main.borrow_mut() = open_main(first_page(open.clone(), &global), cx);
             }
             // Closing the window ends Arkor unless it is set to stay in the tray.
             cx.on_window_closed(move |cx, _| {
@@ -1064,7 +1073,7 @@ pub fn run(open: Option<String>, start_in_tray: bool) -> anyhow::Result<()> {
                 .detach();
             }
 
-            if let Some(rx) = tray_rx {
+            {
                 let main = main.clone();
                 let executor = cx.background_executor().clone();
                 cx.spawn(async move |cx| {
@@ -1078,7 +1087,17 @@ pub fn run(open: Option<String>, start_in_tray: bool) -> anyhow::Result<()> {
                                 }
                             });
                         }
-                        while let Ok(cmd) = rx.try_recv() {
+                        // Arkor was started again: this one shows itself.
+                        if let Some(page) = arkor_launch::instance::take() {
+                            cx.update(|cx| {
+                                let handle = main.borrow().clone();
+                                if !handle.is_some_and(|(h, lib)| show_page(h, lib, &page, cx)) {
+                                    let global = Global::load_or_import().unwrap_or_default();
+                                    *main.borrow_mut() = open_main(first_page(page, &global), cx);
+                                }
+                            });
+                        }
+                        while let Some(Ok(cmd)) = tray_rx.as_ref().map(|rx| rx.try_recv()) {
                             cx.update(|cx| match cmd {
                                 tray::TrayCmd::Show => match cx.windows().into_iter().next() {
                                     Some(w) => {
@@ -1098,8 +1117,52 @@ pub fn run(open: Option<String>, start_in_tray: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The page a new window opens on: the one asked for, or the one chosen in the settings.
+fn first_page(open: Option<String>, global: &Global) -> Option<String> {
+    open.or_else(|| global.start_in_console.then(|| "console".into()))
+}
+
+/// Brings the open window to the front, on `page` if one is asked for. `false`: it is closed.
+fn show_page(
+    window: gpui::AnyWindowHandle,
+    lib: gpui::Entity<Library>,
+    page: &Option<String>,
+    cx: &mut App,
+) -> bool {
+    window
+        .update(cx, |_, window, cx| {
+            if let Some(page) = page {
+                lib.update(cx, |lib, cx| {
+                    if page.starts_with("console") || page == "big" {
+                        if !lib.console.on {
+                            lib.toggle_console(window, cx);
+                        }
+                    } else if !lib.console.on {
+                        lib.open(Some(page));
+                    }
+                    cx.notify();
+                });
+            }
+            window.activate_window();
+        })
+        .is_ok()
+}
+
 /// The main window and its view.
 type MainWindow = (gpui::AnyWindowHandle, gpui::Entity<Library>);
+
+/// The library on screen. A game can outlive the window it was started from: closed to the
+/// tray and opened again, the new window goes on with it.
+struct Current(gpui::WeakEntity<Library>);
+impl gpui::Global for Current {}
+
+/// The library now on screen, or `from` if there is no other.
+fn current_library(from: gpui::WeakEntity<Library>, cx: &App) -> gpui::WeakEntity<Library> {
+    cx.try_global::<Current>()
+        .map(|c| c.0.clone())
+        .filter(|c| c.upgrade().is_some())
+        .unwrap_or(from)
+}
 
 /// Applies Arkor's palette to gpui-kit's own components (inputs, menus, sliders).
 pub(crate) fn sync_kit_theme(look: &arkor_core::profile::Appearance, cx: &mut App) {
@@ -1185,6 +1248,13 @@ fn open_main(open: Option<String>, cx: &mut App) -> Option<MainWindow> {
         move |_, cx| {
             cx.new(|cx| {
                 let mut lib = Library::new();
+                let before = cx.try_global::<Current>().and_then(|c| c.0.upgrade());
+                if let Some(before) = before {
+                    let before = before.read(cx);
+                    lib.running = before.running.clone();
+                    lib.stopping = before.stopping.clone();
+                }
+                cx.set_global(Current(cx.weak_entity()));
                 lib.open(open.as_deref());
                 lib.console.opened_full = full;
                 // Only the real window installs components and runs the download queue

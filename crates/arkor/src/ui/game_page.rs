@@ -142,7 +142,8 @@ impl Library {
                 Ok(s) => Some(error_line(&log).unwrap_or_else(|| s.to_string())),
                 Err(e) => Some(e.to_string()),
             };
-            // The window may have been closed meanwhile; then there is nothing to update.
+            // The window may have been closed and opened again meanwhile.
+            let this = cx.update(|cx| super::current_library(this, cx));
             let _ = this.update(cx, |this, cx| {
                 // Stopped from here: not a failure either.
                 let failure = failure.filter(|_| !this.stopping.remove(&id.to_string()));

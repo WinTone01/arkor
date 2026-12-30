@@ -596,6 +596,14 @@ impl Library {
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             loop {
+                // Closed to the tray: the window that opens for the link takes it.
+                if cx.update(|cx| cx.windows().is_empty()) {
+                    bg.timer(std::time::Duration::from_secs(1)).await;
+                    if this.upgrade().is_none() {
+                        return;
+                    }
+                    continue;
+                }
                 let links = bg.spawn(async { nexus::take_handed() }).await;
                 for url in links {
                     if this.update(cx, |this, cx| this.mods_nxm(url, cx)).is_err() {

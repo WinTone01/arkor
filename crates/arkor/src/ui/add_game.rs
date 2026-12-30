@@ -528,8 +528,8 @@ impl Library {
             style::row(
                 self.tr("Run it in a sandbox", "Yalıtılmış modda çalıştır"),
                 self.tr(
-                    "For a game you do not trust. The game and its installer cannot see your files or other disks and cannot go online; they only see their own folders. Games played through an emulator are not covered. You can change it later in the game's settings.",
-                    "Güvenmediğin oyunlar için. Oyun ve yükleyicisi senin dosyalarını ve diğer diskleri göremez, internete çıkamaz; yalnızca kendi klasörlerini görür. Emülatörle oynanan oyunları kapsamaz. Sonradan oyunun ayarlarından değiştirebilirsin.",
+                    "For a game you do not trust. The game and its installer cannot see your files or other disks, cannot go online, and cannot touch your other programs or games; they only see their own folders. Games played through an emulator are not covered. You can change it later in the game's settings.",
+                    "Güvenmediğin oyunlar için. Oyun ve yükleyicisi senin dosyalarını ve diğer diskleri göremez, internete çıkamaz ve diğer programlarına ya da oyunlarına dokunamaz; yalnızca kendi klasörlerini görür. Emülatörle oynanan oyunları kapsamaz. Sonradan oyunun ayarlarından değiştirebilirsin.",
                 ),
                 Some(
                     widgets::switch(state.sandbox.enabled)

@@ -278,7 +278,7 @@ impl Library {
                     ),
                     row(
                         self.tr("Keep running when closed", "Kapatınca arka planda tut"),
-                        self.tr("Downloads go on, in the tray (from the next start).", "İndirmeler tepside devam eder (sonraki açılıştan itibaren)."),
+                        self.tr("Closing the window leaves Arkor in the tray; downloads go on.", "Pencere kapanınca Arkor tepside kalır, indirmeler devam eder."),
                         switch("tray", self.global.tray, cx, |this| this.global.tray = !this.global.tray)
                             .into_any_element(),
                     ),

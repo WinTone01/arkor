@@ -159,8 +159,8 @@ impl Library {
                     "sandbox-on",
                     self.tr("Run it in a sandbox", "Yalıtılmış çalıştır"),
                     self.tr(
-                        "For a game from an unknown source. It cannot reach the internet or see your files: it only sees its own folder, its Wine prefix and what it needs to start. Its saves and settings are kept in a folder of its own.",
-                        "Kaynağı belli olmayan bir oyun için. İnternete çıkamaz ve dosyalarını göremez: yalnızca kendi klasörünü, Wine prefix'ini ve başlaması için gerekenleri görür. Kayıtları ve ayarları kendine ait bir klasörde tutulur.",
+                        "For a game from an unknown source. It cannot reach the internet, see your files or touch your other programs and games: it only sees its own folder, its Wine prefix and what it needs to start. Its saves and settings are kept in a folder of its own.",
+                        "Kaynağı belli olmayan bir oyun için. İnternete çıkamaz, dosyalarını göremez, diğer programlarına ve oyunlarına dokunamaz: yalnızca kendi klasörünü, Wine prefix'ini ve başlaması için gerekenleri görür. Kayıtları ve ayarları kendine ait bir klasörde tutulur.",
                     ),
                     sb.enabled,
                 )

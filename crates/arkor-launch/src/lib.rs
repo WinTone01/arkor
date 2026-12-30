@@ -21,6 +21,7 @@ pub mod ea_fix;
 pub mod emu;
 pub mod gpu;
 pub mod info;
+pub mod instance;
 pub mod launchers;
 pub mod layers;
 pub mod links;
@@ -30,9 +31,9 @@ pub mod optiscaler;
 pub mod pkg;
 pub mod progress;
 pub mod proton_dl;
+pub mod proxy;
 pub mod quick;
 pub mod reshade;
-pub mod proxy;
 pub mod sandbox;
 pub mod saves;
 pub mod self_update;
@@ -397,7 +398,9 @@ pub fn run(
         std::fs::write(path, contents).with_context(|| format!("writing {}", path.display()))?;
     }
     // After the files are written: the sandbox shows the folders that are there.
-    if profile.sandbox.enabled && !trial.plain {
+    // It stays on even for a plain start (see `Trial::apply`): the isolation is a
+    // safety boundary, not one of Arkor's extras to strip while finding a problem.
+    if profile.sandbox.enabled {
         let mut all_env = base_env.clone();
         all_env.extend(plan.env.clone());
         plan.argv = sandbox::wrap(id, plan.argv, &all_env, profile.sandbox.network, None)?;
@@ -730,10 +733,21 @@ mod tests {
             !p.env.contains_key("LSFGVK_ENV"),
             "variables could not change while the game runs"
         );
-        let text = &p.files.iter().find(|(f, _)| f.ends_with("lsfg-vk.toml")).unwrap().1;
-        assert!(text.contains("multiplier = 3") && text.contains("flow_scale = 0.75"), "{text}");
+        let text = &p
+            .files
+            .iter()
+            .find(|(f, _)| f.ends_with("lsfg-vk.toml"))
+            .unwrap()
+            .1;
+        assert!(
+            text.contains("multiplier = 3") && text.contains("flow_scale = 0.75"),
+            "{text}"
+        );
         // lsfg-vk 2.x gets the beta branch's shader DLL, not Lossless.dll.
-        assert_eq!(p.env["LSFGVK_DLL_PATH"], "/ls/lsfg-vk.dll", "the sandbox shows it");
+        assert_eq!(
+            p.env["LSFGVK_DLL_PATH"], "/ls/lsfg-vk.dll",
+            "the sandbox shows it"
+        );
         assert!(text.contains(r#"dll = "/ls/lsfg-vk.dll""#), "{text}");
 
         prof.lsfg.mode = LsfgMode::Off;

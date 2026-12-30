@@ -1,109 +1,26 @@
 //! Replay the desktop opening using the actual grid and its measured cover slots.
 //! No tray, automatic downloads, startup updates or gamepad listener.
-use super::{Library, intro::layout::STUDIES};
+use super::Library;
 use gpui::{
     App, Bounds, Context, Entity, KeyDownEvent, Window, WindowBounds, WindowOptions, div,
     prelude::*, px, size,
 };
-use std::time::Duration;
 
 struct Preview {
     library: Entity<Library>,
-    index: usize,
-    automatic: bool,
-    timer: Option<gpui::Task<()>>,
 }
 
 impl Preview {
-    fn play(&mut self, index: usize, automatic: bool, cx: &mut Context<Self>) {
-        self.index = index % STUDIES.len();
-        self.automatic = automatic;
+    fn play(&mut self, cx: &mut Context<Self>) {
         self.library.update(cx, |lib, cx| {
-            lib.begin_intro(STUDIES[self.index].0);
+            lib.begin_intro();
             cx.notify();
         });
-        self.timer = automatic.then(|| {
-            let executor = cx.background_executor().clone();
-            cx.spawn(async move |this, cx| {
-                loop {
-                    executor.timer(Duration::from_millis(200)).await;
-                    let done = this.update(cx, |this, cx| this.library.read(cx).intro.is_none());
-                    match done {
-                        Ok(true) => break,
-                        Ok(false) => continue,
-                        Err(_) => return,
-                    }
-                }
-                executor.timer(Duration::from_millis(650)).await;
-                let _ = this.update(cx, |this, cx| this.play(this.index + 1, true, cx));
-            })
-        });
-        cx.notify();
     }
 }
 
 impl Render for Preview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div()
-            .absolute()
-            .top(px(9.))
-            .left_0()
-            .right_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(4.))
-            .text_size(px(12.))
-            .text_color(gpui::white());
-        for (index, (_, name)) in STUDIES.iter().enumerate() {
-            tabs = tabs.child(
-                div()
-                    .debug_selector(|| format!("study-{index}"))
-                    .px(px(9.))
-                    .py(px(6.))
-                    .rounded_md()
-                    .cursor_pointer()
-                    .bg(gpui::rgb(if index == self.index {
-                        0x6948c6
-                    } else {
-                        0x23232f
-                    }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.play(index, false, cx)
-                        }),
-                    )
-                    .child(format!("{}  {name}", index + 1)),
-            );
-        }
-        tabs = tabs.child(
-            div()
-                .px(px(10.))
-                .py(px(6.))
-                .rounded_md()
-                .cursor_pointer()
-                .bg(gpui::rgb(if self.automatic { 0x335765 } else { 0x23232f }))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        if this.automatic {
-                            this.automatic = false;
-                            this.timer = None;
-                            cx.notify();
-                        } else {
-                            this.play(this.index, true, cx)
-                        }
-                    }),
-                )
-                .child(if self.automatic {
-                    "Durdur"
-                } else {
-                    "Sırayla izle"
-                }),
-        );
         div()
             .relative()
             .size_full()
@@ -111,29 +28,23 @@ impl Render for Preview {
                 cx.stop_propagation();
                 match e.keystroke.key.as_str() {
                     "escape" => cx.quit(),
-                    "space" => this.play(this.index, false, cx),
-                    "right" => this.play(this.index + 1, false, cx),
-                    "left" => this.play(this.index + STUDIES.len() - 1, false, cx),
-                    key => {
-                        if let Ok(n @ 1..=9) = key.parse::<usize>() {
-                            this.play(n - 1, false, cx)
-                        }
-                    }
+                    "space" => this.play(cx),
+                    _ => {}
                 }
             }))
             .child(self.library.clone())
             .child(
                 div()
+                    .debug_selector(|| "replay".into())
                     .absolute()
                     .inset_0()
                     .occlude()
                     .cursor_pointer()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.play(this.index, false, cx)),
+                        cx.listener(|this, _, _, cx| this.play(cx)),
                     ),
             )
-            .child(tabs)
     }
 }
 
@@ -156,20 +67,13 @@ pub(crate) fn preview() -> anyhow::Result<()> {
                         "Arkor  ·  Boşluk / tıkla — tekrar oynat     Esc — kapat",
                     );
                     let mut library = Library::new();
-                    // Only an explicit preview can play motion when disabled. Don't autoplay then.
-                    let autoplay = !library.global.appearance.reduce_motion;
+                    // Asked for on purpose: it plays with "reduce motion" on, too.
                     library.global.appearance.reduce_motion = false;
                     super::sync_kit_theme(&library.global.appearance, cx);
-
-                    let view = cx.new(|_| library);
+                    let library = cx.new(|_| library);
                     cx.new(|cx| {
-                        let mut preview = Preview {
-                            library: view,
-                            index: 0,
-                            automatic: false,
-                            timer: None,
-                        };
-                        preview.play(0, autoplay, cx);
+                        let mut preview = Preview { library };
+                        preview.play(cx);
                         preview
                     })
                 },
@@ -187,30 +91,20 @@ pub(crate) fn preview() -> anyhow::Result<()> {
 
 #[cfg(all(test, debug_assertions))]
 #[test]
-fn intro_preview_click_selects_and_arrows_wrap() {
+fn a_click_replays_the_opening() {
     let _lock = super::TEST_ENV_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let _home = super::ui_tests::scratch_home();
     let mut app = gpui_test::TestAppContext::single();
     app.update(gpui::init);
-    let (preview, cx) = app.add_window_view(|_, cx| {
-        let view = cx.new(|_| Library::new());
-        Preview {
-            library: view,
-            index: 0,
-            automatic: false,
-            timer: None,
-        }
+    let (preview, cx) = app.add_window_view(|_, cx| Preview {
+        library: cx.new(|_| Library::new()),
     });
     cx.run_until_parked();
-    let pos = cx.debug_bounds("study-8").unwrap().center();
-    cx.simulate_mouse_move(pos, None, Default::default());
+    let playing = |p: &Preview, cx: &App| p.library.read(cx).intro.is_some();
+    assert!(!preview.read_with(cx, playing));
+    let pos = cx.debug_bounds("replay").unwrap().center();
     cx.simulate_click(pos, Default::default());
-    cx.run_until_parked();
-    assert_eq!(preview.read_with(cx, |v, _| v.index), 8);
-    cx.simulate_keystrokes("right");
-    assert_eq!(preview.read_with(cx, |v, _| v.index), 0);
-    cx.simulate_keystrokes("left");
-    assert_eq!(preview.read_with(cx, |v, _| v.index), 8);
+    assert!(preview.read_with(cx, playing));
 }

@@ -937,6 +937,9 @@ impl Trial {
                 linux_runtime: keep.linux_runtime,
                 steam: keep.steam,
                 cloud_saves: keep.cloud_saves,
+                // A game set to run isolated was marked as not trusted; a plain
+                // start to find a problem must not take that boundary away.
+                sandbox: keep.sandbox,
                 ..Profile::default()
             };
             profile.mangohud.mode = HudMode::Off;
@@ -1205,6 +1208,7 @@ mod tests {
             ..Profile::default()
         };
         p.gamescope.enabled = true;
+        p.sandbox.enabled = true;
         let mut g = Global::default();
         g.mangohud.enabled = true;
         g.env.insert("A".into(), "1".into());
@@ -1216,6 +1220,8 @@ mod tests {
         assert_eq!(p.proton.as_deref(), Some("X"));
         assert!(!p.gamescope.enabled && p.launch_options.is_empty() && g.env.is_empty());
         assert!(p.effective_hud(&g).is_none());
+        // The isolation boundary of an untrusted game survives a plain start.
+        assert!(p.sandbox.enabled);
     }
 
     #[test]
